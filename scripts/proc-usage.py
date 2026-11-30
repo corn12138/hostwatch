@@ -3,8 +3,10 @@
 
 Usage: scripts/proc-usage.py PID [SECONDS] [EVERY]
 Prints one tab-separated row per sample: elapsed seconds, RSS MiB (2^20 bytes),
-physical footprint MB (10^6 bytes; other tools may print 2^20-byte units) and
-cumulative user+system CPU seconds. A final line summarizes deltas.
+physical footprint MB (10^6 bytes; other tools may print 2^20-byte units),
+cumulative user+system CPU seconds and cumulative wakeups (package idle exits plus
+interrupt wakeups, what costs battery while the Mac is otherwise idle). A final
+line summarizes deltas.
 Read-only: it only queries the kernel about an existing process you own.
 """
 import ctypes
@@ -43,7 +45,7 @@ def main():
     # rusage times are Mach absolute units; convert to nanoseconds with the timebase.
     scale = timebase.numer / timebase.denom / 1e9
     print(f"# pid={pid} timebase={timebase.numer}/{timebase.denom} every={every}s")
-    print("elapsed_s\trss_mib\tfootprint_mb\tcpu_s")
+    print("elapsed_s\trss_mib\tfootprint_mb\tcpu_s\twakeups")
     start = time.monotonic()
     rows = []
     while True:
@@ -53,9 +55,10 @@ def main():
             break
         elapsed = time.monotonic() - start
         cpu = (info.user_time + info.system_time) * scale
-        row = (elapsed, info.resident_size / 2**20, info.phys_footprint / 1e6, cpu)
+        wakeups = info.pkg_idle_wkups + info.interrupt_wkups
+        row = (elapsed, info.resident_size / 2**20, info.phys_footprint / 1e6, cpu, wakeups)
         rows.append(row)
-        print("%.3f\t%.3f\t%.3f\t%.4f" % row, flush=True)
+        print("%.3f\t%.3f\t%.3f\t%.4f\t%d" % row, flush=True)
         if elapsed >= duration:
             break
         time.sleep(every)
@@ -64,10 +67,14 @@ def main():
         cpu = rows[-1][3] - rows[0][3]
         rss = [r[1] for r in rows]
         fp = [r[2] for r in rows]
+        wakeups = rows[-1][4] - rows[0][4]
         print(
             "# samples=%d span=%.1fs rss_mib=%.3f..%.3f footprint_mb=%.3f..%.3f "
-            "cpu_delta=%.4fs avg_core=%.4f%%"
-            % (len(rows), span, min(rss), max(rss), min(fp), max(fp), cpu, cpu / span * 100)
+            "cpu_delta=%.4fs avg_core=%.4f%% wakeups_per_min=%.1f"
+            % (
+                len(rows), span, min(rss), max(rss), min(fp), max(fp), cpu,
+                cpu / span * 100, wakeups / span * 60,
+            )
         )
 
 
