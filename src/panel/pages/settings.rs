@@ -1,4 +1,5 @@
 use super::*;
+use crate::update::Phase;
 
 pub(crate) fn settings(view: &View, blocks: &mut Vec<Block>) {
     let (lang, monitor) = (view.lang, view.monitor);
@@ -53,6 +54,7 @@ pub(crate) fn settings(view: &View, blocks: &mut Vec<Block>) {
     )]));
     notifications(view, blocks);
     open_at_login(view, blocks);
+    updates(view, blocks);
     // Each option is written in its own language so it stays recognizable either way.
     blocks.push(Block::Heading(
         tr!(lang, "语言 · Language", "Language · 语言").into(),
@@ -215,8 +217,8 @@ pub(crate) fn about(view: &View, blocks: &mut Vec<Block>) {
     blocks.push(Block::Note(
         tr!(
             lang,
-            "Hostwatch 只读取系统统计、不上传任何数据、不在磁盘上保存历史；只有你在“一键优化”中确认后才会请所选应用正常退出，只有你打开“登录时打开”后才会登记登录项。",
-            "Hostwatch only reads system statistics, uploads nothing and keeps no history on disk; it asks apps to quit only after you confirm in Optimize, and registers a login item only when you turn on Open at login."
+            "Hostwatch 只读取系统统计、不上传任何数据、不在磁盘上保存历史；唯一的联网是开着自动更新时向 GitHub 下载发布信息与新版本。只有你在“一键优化”中确认后才会请所选应用正常退出，只有你打开“登录时打开”后才会登记登录项。",
+            "Hostwatch only reads system statistics, uploads nothing and keeps no history on disk; its only network use is fetching release information and new versions from GitHub while automatic updates are on. It asks apps to quit only after you confirm in Optimize, and registers a login item only when you turn on Open at login."
         )
         .into(),
     ));
@@ -336,5 +338,111 @@ fn open_at_login(view: &View, blocks: &mut Vec<Block>) {
             Command::Open(Tool::LoginItemSettings),
         )]));
         tool_feedback(view, Tool::LoginItemSettings, blocks);
+    }
+}
+
+/// The first few lines of release notes, without Markdown emphasis.
+fn note_lines(notes: &str) -> Vec<String> {
+    notes
+        .lines()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches("- ")
+                .replace("**", "")
+                .replace('`', "")
+        })
+        .filter(|l| !l.is_empty())
+        .take(3)
+        .collect()
+}
+
+fn updates(view: &View, blocks: &mut Vec<Block>) {
+    let lang = view.lang;
+    let updater = view.monitor.update();
+    let current = updater.current();
+    blocks.push(Block::Heading(tr!(lang, "更新", "Updates").into()));
+    let unavailable = matches!(updater.phase(), Phase::Unavailable { .. });
+    blocks.push(on_off(
+        lang,
+        updater.automatic,
+        !unavailable,
+        Command::SetAutoUpdate,
+    ));
+    let checked = updater.last_check().map(|at| {
+        tr!(
+            lang,
+            format!("上次检查 {}", clock(at)),
+            format!("last checked {}", clock(at))
+        )
+    });
+    let mut lines = vec![match checked {
+        Some(checked) => tr!(
+            lang,
+            format!("当前版本 {current}，{checked}。"),
+            format!("Version {current}, {checked}.")
+        ),
+        None => tr!(
+            lang,
+            format!("当前版本 {current}。"),
+            format!("Version {current}.")
+        ),
+    }];
+    let mut buttons = Vec::new();
+    let check = Button::new(
+        tr!(lang, "检查更新", "Check for updates"),
+        Command::CheckUpdates,
+    );
+    match updater.phase() {
+        Phase::Unavailable { reason } => lines.push(reason.clone()),
+        Phase::Working { .. } => {
+            lines.push(tr!(lang, "正在检查更新…", "Checking for updates…").into())
+        }
+        Phase::Idle => buttons.push(check),
+        Phase::UpToDate { .. } => {
+            lines.push(tr!(lang, "已是最新版本。", "Hostwatch is up to date.").into());
+            buttons.push(check);
+        }
+        Phase::Failed { at, error } => {
+            let at = clock(*at);
+            lines.push(tr!(
+                lang,
+                format!("{at} 检查失败：{error}"),
+                format!("The check at {at} failed: {error}")
+            ));
+            buttons.push(check);
+        }
+        Phase::Ready { version, notes } => {
+            lines.push(tr!(
+                lang,
+                format!("新版本 {version} 已下载并验证，重启 Hostwatch 即可使用；不重启的话，下次退出时也会自动换上。"),
+                format!("Version {version} is downloaded and verified. Restart Hostwatch to use it; otherwise it is put in place the next time you quit.")
+            ));
+            lines.extend(note_lines(notes));
+            buttons.push(
+                Button::new(
+                    tr!(
+                        lang,
+                        format!("重启并更新到 {version}"),
+                        format!("Restart to update to {version}")
+                    ),
+                    Command::InstallUpdate,
+                )
+                .primary(),
+            );
+        }
+    }
+    for line in lines {
+        blocks.push(Block::Note(line));
+    }
+    blocks.push(Block::Note(
+        tr!(
+            lang,
+            "开着时每天最多向 GitHub 询问一次有没有新版本，不发送任何数据；新版本只有签名验证通过才会安装，旧版本会在换上新版本后删除。",
+            "When on, Hostwatch asks GitHub at most once a day whether there is a new version and sends no data; a new version is installed only if its signature checks out, and the old one is deleted once it is replaced."
+        )
+        .into(),
+    ));
+    if !buttons.is_empty() {
+        blocks.push(Block::Buttons(buttons));
     }
 }

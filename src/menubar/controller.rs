@@ -36,6 +36,11 @@ pub(super) struct Ivars {
     /// The folder-size scan in flight, if any.
     pub(super) space: RefCell<Option<space::SpaceJob>>,
     pub(super) space_ticks: Cell<u32>,
+    /// The update check in flight, if any.
+    pub(super) update: RefCell<Option<updates::UpdateJob>>,
+    /// Where this Hostwatch.app is, when it can replace itself.
+    pub(super) app_path: OnceCell<std::path::PathBuf>,
+    pub(super) launched: Instant,
     /// Running regular apps, kept current from workspace notifications.
     pub(super) apps: RefCell<optimizer::Apps>,
     /// Process counters from the last trail point, for processor use since then.
@@ -187,6 +192,9 @@ impl Controller {
             notices: RefCell::new(None),
             trail_base: RefCell::new(None),
             apps: RefCell::new(optimizer::Apps::default()),
+            update: RefCell::new(None),
+            app_path: OnceCell::new(),
+            launched: Instant::now(),
             space: RefCell::new(None),
             space_ticks: Cell::new(0),
             quit_checks: Cell::new(0),
@@ -266,6 +274,7 @@ impl Controller {
             }
             let _ = this.ivars().notifier.set(notifier);
         }
+        this.set_up_updates();
         this.sync_integrations();
         this.refresh_status();
         this.sample();
@@ -279,6 +288,7 @@ impl Controller {
             self.ivars().monitor.borrow_mut().record(result, now);
             self.record_trail(now);
             self.post_notices(now);
+            self.maybe_check_updates(now);
             self.refresh_status();
             self.render(false);
         });

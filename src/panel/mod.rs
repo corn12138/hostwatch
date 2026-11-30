@@ -140,6 +140,10 @@ pub enum Command {
     CancelSpace,
     /// Read power assertions again.
     RefreshAwake,
+    CheckUpdates,
+    SetAutoUpdate(bool),
+    /// Quit, swap in the staged update and reopen.
+    InstallUpdate,
     /// Open this folder in Finder.
     Reveal(String),
     More,

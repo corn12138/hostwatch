@@ -1392,3 +1392,52 @@ fn settings_hold_switches_and_explanations_live_on_their_own_page() {
     assert!(has(&about, "不在磁盘上保存历史"));
     assert!(has(&about, "个数据源可用"));
 }
+
+#[test]
+fn updates_section_follows_the_updater() {
+    use crate::update::Checked;
+    let mut monitor = Monitor::new(30);
+    monitor.record(Ok(normal(0)), 0);
+    let current = env!("CARGO_PKG_VERSION");
+    let idle = page_for(&monitor, Route::Settings);
+    assert!(has(&idle, &format!("当前版本 {current}。")));
+    assert!(commands(&idle).contains(&Command::CheckUpdates));
+    assert!(commands(&idle).contains(&Command::SetAutoUpdate(false)));
+    assert!(has(&idle, "不发送任何数据"));
+
+    assert!(monitor.update_mut().begin(0));
+    assert!(has(&page_for(&monitor, Route::Settings), "正在检查更新"));
+    monitor
+        .update_mut()
+        .finish(Err("下载失败：offline".into()), 0);
+    let failed = page_for(&monitor, Route::Settings);
+    assert!(has(&failed, "检查失败：下载失败：offline"));
+    assert!(commands(&failed).contains(&Command::CheckUpdates));
+
+    assert!(monitor.update_mut().begin(1));
+    monitor.update_mut().finish(
+        Ok(Checked::Staged {
+            version: "9.0.0".into(),
+            notes: "- **Faster** startup\n- `Fix` a crash\n".into(),
+        }),
+        1,
+    );
+    let ready = page_for(&monitor, Route::Settings);
+    assert!(has(&ready, "新版本 9.0.0 已下载并验证"));
+    assert!(has(&ready, "Faster startup"));
+    assert!(!has(&ready, "**"));
+    assert!(commands(&ready).contains(&Command::InstallUpdate));
+    assert!(!commands(&ready).contains(&Command::CheckUpdates));
+    let overview = home(&monitor, 1);
+    assert!(has(&overview, "新版本 9.0.0 已准备好，重启即可更新"));
+    assert!(commands(&overview).contains(&Command::InstallUpdate));
+    assert_english(&monitor, "update ready");
+
+    let mut terminal = Monitor::new(30);
+    terminal
+        .update_mut()
+        .set_unavailable("只有 Hostwatch.app 能自动更新".into());
+    let settings = page_for(&terminal, Route::Settings);
+    assert!(has(&settings, "只有 Hostwatch.app 能自动更新"));
+    assert!(!commands(&settings).contains(&Command::CheckUpdates));
+}
