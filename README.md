@@ -109,6 +109,7 @@ src/menubar/       AppKit 外壳：controller（生命周期、定时器、弹�
 
 新增页面：在 `panel/pages/` 加一个文件生成 `Block`；只有新的 `Block` 种类才需要在 `menubar/blocks.rs` 加布局。所有界面文字用 `tr!` 同时写中英文；测试会逐页检查英文界面中没有遗漏的中文。
 
+- [产品原则：轻量、舒适](docs/product.md)：内存 / 处理器 / 唤醒预算与打扰规则，新功能按此验收。
 - [竞品对照](docs/competitors.md)：Mole、System Sentinel、iStat Menus、Stats 与 Hostwatch 的取舍。
 - [技术选型](docs/architecture.md)：Rust / Go 比较、数据口径、资源预算。
 - [阶段状态与下一阶段任务](docs/roadmap.md)：菜单栏、通知、诊断深度和 Windows 槽位。

@@ -256,11 +256,7 @@ impl Controller {
                 MENU_AWAKE,
                 "",
             ),
-            (
-                tr!(lang, "设置与数据说明", "Settings and data notes"),
-                MENU_SETTINGS,
-                ",",
-            ),
+            (tr!(lang, "设置", "Settings"), MENU_SETTINGS, ","),
             ("", 0, ""),
             (
                 tr!(lang, "退出 Hostwatch", "Quit Hostwatch"),

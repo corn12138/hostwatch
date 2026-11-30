@@ -85,9 +85,19 @@ pub(crate) fn settings(view: &View, blocks: &mut Vec<Block>) {
         )
         .into(),
     ));
-    blocks.push(Block::Heading(
-        tr!(lang, "数据说明", "About the data").into(),
-    ));
+    // Explanations live on their own page so Settings stays a list of switches.
+    blocks.push(Block::Buttons(vec![
+        Button::new(
+            tr!(lang, "数据说明 ›", "About the data ›"),
+            Command::Go(Route::About),
+        ),
+        Button::new(tr!(lang, "退出 Hostwatch", "Quit Hostwatch"), Command::Quit),
+    ]));
+}
+
+/// What each figure means, the alert rules and the newest sample's data sources.
+pub(crate) fn about(view: &View, blocks: &mut Vec<Block>) {
+    let (lang, monitor) = (view.lang, view.monitor);
     let pairs: [(&str, &str, &str, &str); 9] = [
         (
             "内存",
@@ -205,15 +215,11 @@ pub(crate) fn settings(view: &View, blocks: &mut Vec<Block>) {
     blocks.push(Block::Note(
         tr!(
             lang,
-            "Hostwatch 只读取系统统计、不上传任何数据；只有你在“一键优化”中确认后，才会请所选应用正常退出。",
-            "Hostwatch only reads system statistics and uploads nothing; it asks apps to quit only after you confirm in Optimize."
+            "Hostwatch 只读取系统统计、不上传任何数据、不在磁盘上保存历史；只有你在“一键优化”中确认后才会请所选应用正常退出，只有你打开“登录时打开”后才会登记登录项。",
+            "Hostwatch only reads system statistics, uploads nothing and keeps no history on disk; it asks apps to quit only after you confirm in Optimize, and registers a login item only when you turn on Open at login."
         )
         .into(),
     ));
-    blocks.push(Block::Buttons(vec![Button::new(
-        tr!(lang, "退出 Hostwatch", "Quit Hostwatch"),
-        Command::Quit,
-    )]));
 }
 
 fn on_off(lang: Lang, on: bool, enabled: bool, command: fn(bool) -> Command) -> Block {

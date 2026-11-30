@@ -66,7 +66,7 @@ JSON output uses raw bytes and bytes/s, `schema_version: 2`, and reports each da
 ./scripts/install.sh          # build, replace /Applications/Hostwatch.app, reopen
 ```
 
-`scripts/cargo.sh` works around Cargo's trouble with build directories whose path contains `:`; in a normal checkout, plain `cargo` works too. Architecture notes are in [docs/architecture.md](docs/architecture.md) and the roadmap is in [docs/roadmap.md](docs/roadmap.md) (both in Chinese).
+`scripts/cargo.sh` works around Cargo's trouble with build directories whose path contains `:`; in a normal checkout, plain `cargo` works too. Product principles and resource budgets are in [docs/product.md](docs/product.md); architecture notes are in [docs/architecture.md](docs/architecture.md) and the roadmap is in [docs/roadmap.md](docs/roadmap.md) (both in Chinese).
 
 ## License
 

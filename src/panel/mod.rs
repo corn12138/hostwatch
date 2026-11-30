@@ -56,6 +56,8 @@ pub enum Route {
     Space,
     /// What keeps the Mac awake.
     Awake,
+    /// What the figures mean and the alert rules.
+    About,
 }
 
 impl Route {
@@ -73,6 +75,7 @@ impl Route {
             Route::Settings => tr!(lang, "设置", "Settings"),
             Route::Space => tr!(lang, "占用空间", "Space"),
             Route::Awake => tr!(lang, "阻止睡眠", "Keeping awake"),
+            Route::About => tr!(lang, "数据说明", "About the data"),
         }
     }
 }
@@ -306,7 +309,8 @@ pub fn page(monitor: &Monitor, route: Route, back: Option<Route>, now: u64, ui: 
             back: back.title(lang).into(),
             title: match route {
                 Route::Processes => tr!(lang, "占用内存最多的进程", "Top memory users").into(),
-                Route::Settings => tr!(lang, "设置与数据说明", "Settings and data notes").into(),
+                Route::Settings => tr!(lang, "设置", "Settings").into(),
+                Route::About => tr!(lang, "数据说明", "About the data").into(),
                 Route::Space => tr!(lang, "哪些文件夹占用空间", "What uses space").into(),
                 Route::Awake => tr!(lang, "什么在阻止睡眠", "What keeps the Mac awake").into(),
                 Route::Issues => tr!(lang, "需要注意的问题", "Issues needing attention").into(),
@@ -336,6 +340,7 @@ pub fn page(monitor: &Monitor, route: Route, back: Option<Route>, now: u64, ui: 
         Route::Settings => pages::settings(&view, &mut blocks),
         Route::Space => pages::space(&view, &mut blocks),
         Route::Awake => pages::awake(&view, &mut blocks),
+        Route::About => pages::about(&view, &mut blocks),
     }
     let every = interval_label(lang, monitor.interval());
     Page {

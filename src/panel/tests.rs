@@ -696,6 +696,7 @@ fn every_route() -> Vec<Route> {
         Route::Settings,
         Route::Space,
         Route::Awake,
+        Route::About,
     ];
     for resource in [
         Resource::Memory,
@@ -1375,4 +1376,19 @@ fn keeping_awake_page_and_overview_hint() {
     monitor.set_awake(31, Err("系统没有返回电源断言".into()));
     let failed = page_for(&monitor, Route::Awake);
     assert!(has(&failed, "读不到睡眠状态"));
+}
+
+#[test]
+fn settings_hold_switches_and_explanations_live_on_their_own_page() {
+    let mut monitor = Monitor::new(30);
+    monitor.record(Ok(normal(0)), 0);
+    let settings = page_for(&monitor, Route::Settings);
+    assert!(!settings.blocks.iter().any(|b| matches!(b, Block::Facts(_))));
+    assert!(commands(&settings).contains(&Command::Go(Route::About)));
+    assert!(commands(&settings).contains(&Command::Quit));
+    let about = page_for(&monitor, Route::About);
+    assert!(about.blocks.iter().any(|b| matches!(b, Block::Facts(_))));
+    assert!(has(&about, "提示规则：需要注意要连续 2 个异常样本"));
+    assert!(has(&about, "不在磁盘上保存历史"));
+    assert!(has(&about, "个数据源可用"));
 }

@@ -2,29 +2,85 @@
 //! background, then send normal quit requests (like ⌘Q) to the apps the person confirmed. The same
 //! measurement names the apps behind fresh notifications.
 
+use std::collections::HashMap;
+
+use objc2_app_kit::NSWorkspaceApplicationKey;
+
 use super::*;
 
-/// Regular apps (the ones with a Dock icon) that are still running.
-fn running_apps() -> Vec<RunningApp> {
-    autoreleasepool(|_| {
-        NSWorkspace::sharedWorkspace()
-            .runningApplications()
-            .iter()
-            .filter(|app| {
-                app.activationPolicy() == NSApplicationActivationPolicy::Regular
-                    && !app.isTerminated()
-                    && app.processIdentifier() > 0
-            })
-            .map(|app| RunningApp {
-                pid: app.processIdentifier() as u32,
+/// Regular apps (the ones with a Dock icon), kept current from workspace notifications.
+///
+/// Asking `NSWorkspace` for its apps every 30 seconds costs a LaunchServices round trip per app
+/// (each property of a fresh `NSRunningApplication` is fetched on demand), so the list is read
+/// once at launch and then updated only when an app launches, quits or comes to the front.
+#[derive(Default)]
+pub(super) struct Apps {
+    regular: HashMap<i32, RunningApp>,
+    front: i32,
+}
+
+impl Apps {
+    /// Remembers `app` if it is a regular app; called once per launched app.
+    pub(super) fn learn(&mut self, app: &NSRunningApplication) {
+        let pid = app.processIdentifier();
+        if pid <= 0 || app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+            return;
+        }
+        self.regular.insert(
+            pid,
+            RunningApp {
+                pid: pid as u32,
                 name: app
                     .localizedName()
                     .map_or_else(String::new, |n| n.to_string()),
                 bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
-                active: app.isActive(),
+                active: false,
+            },
+        );
+    }
+
+    pub(super) fn forget(&mut self, pid: i32) {
+        self.regular.remove(&pid);
+    }
+
+    pub(super) fn activated(&mut self, app: &NSRunningApplication) {
+        let pid = app.processIdentifier();
+        if !self.regular.contains_key(&pid) {
+            self.learn(app);
+        }
+        self.front = pid;
+    }
+
+    /// Reads every running app; done once, at launch.
+    pub(super) fn load(&mut self) {
+        autoreleasepool(|_| {
+            let workspace = NSWorkspace::sharedWorkspace();
+            for app in workspace.runningApplications().iter() {
+                self.learn(&app);
+            }
+            if let Some(front) = workspace.frontmostApplication() {
+                self.front = front.processIdentifier();
+            }
+        });
+    }
+
+    fn list(&self) -> Vec<RunningApp> {
+        self.regular
+            .values()
+            .map(|app| RunningApp {
+                active: app.pid as i32 == self.front,
+                ..app.clone()
             })
             .collect()
-    })
+    }
+}
+
+/// The app a workspace notification is about.
+pub(super) fn notified_app(note: &NSNotification) -> Option<Retained<NSRunningApplication>> {
+    let info = note.userInfo()?;
+    // SAFETY: the key is AppKit's static workspace key.
+    let app = info.objectForKey(unsafe { NSWorkspaceApplicationKey })?;
+    app.downcast::<NSRunningApplication>().ok()
 }
 
 fn samples(table: &platform::ProcTable) -> Vec<optimize::ProcSample> {
@@ -52,6 +108,11 @@ fn exited(pid: u32) -> bool {
 }
 
 impl Controller {
+    /// Regular apps that are running now, from the notification-kept list.
+    pub(super) fn running_apps(&self) -> Vec<RunningApp> {
+        self.ivars().apps.borrow().list()
+    }
+
     /// Adds a point to the per-app trail when one is due (every `trail::EVERY` seconds). Reading
     /// the process table takes a few milliseconds, so it runs inline; a failed read skips the point.
     pub(super) fn record_trail(&self, now: u64) {
@@ -66,7 +127,7 @@ impl Controller {
         };
         let taken = Instant::now();
         let current = samples(&table);
-        let apps = running_apps();
+        let apps = self.running_apps();
         let previous = self
             .ivars()
             .trail_base
@@ -129,7 +190,7 @@ impl Controller {
             self.post_now(&notices);
             return;
         }
-        let apps = running_apps();
+        let apps = self.running_apps();
         let own = std::process::id();
         let unnamed = notices.clone();
         let job = Job::spawn("hostwatch-notices", move || {
@@ -184,7 +245,7 @@ impl Controller {
         {
             return;
         }
-        let apps = running_apps();
+        let apps = self.running_apps();
         let own = std::process::id();
         let job = Job::spawn("hostwatch-optimize", move || {
             let before = platform::process_table()?;

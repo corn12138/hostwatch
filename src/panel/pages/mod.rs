@@ -16,7 +16,7 @@ pub(crate) use home::home;
 pub(crate) use issues::{handling, issues};
 pub(crate) use optimize::optimize;
 pub(crate) use processes::processes;
-pub(crate) use settings::settings;
+pub(crate) use settings::{about, settings};
 pub(crate) use space::space;
 
 pub(crate) fn freshness_note(view: &View, sources: &str) -> String {

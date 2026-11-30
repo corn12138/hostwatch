@@ -3,6 +3,10 @@
 use super::*;
 use crate::monitor::NoticeAccess;
 use notify::Notifier;
+use objc2_app_kit::{
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification,
+};
 
 pub(super) type ScanJob = Job<Result<ProcessScan, String>>;
 pub(super) type PlanJob = Job<Result<Vec<Candidate>, String>>;
@@ -32,6 +36,8 @@ pub(super) struct Ivars {
     /// The folder-size scan in flight, if any.
     pub(super) space: RefCell<Option<space::SpaceJob>>,
     pub(super) space_ticks: Cell<u32>,
+    /// Running regular apps, kept current from workspace notifications.
+    pub(super) apps: RefCell<optimizer::Apps>,
     /// Process counters from the last trail point, for processor use since then.
     pub(super) trail_base: RefCell<Option<(Instant, Vec<optimize::ProcSample>)>>,
     /// Checks left before pending quit requests are reported as still running.
@@ -109,6 +115,30 @@ define_class!(
         }
 
         // SAFETY: notification observers receive the NSNotification.
+        #[unsafe(method(appLaunched:))]
+        fn app_launched(&self, note: &NSNotification) {
+            if let Some(app) = optimizer::notified_app(note) {
+                self.ivars().apps.borrow_mut().learn(&app);
+            }
+        }
+
+        // SAFETY: as above.
+        #[unsafe(method(appTerminated:))]
+        fn app_terminated(&self, note: &NSNotification) {
+            if let Some(app) = optimizer::notified_app(note) {
+                self.ivars().apps.borrow_mut().forget(app.processIdentifier());
+            }
+        }
+
+        // SAFETY: as above.
+        #[unsafe(method(appActivated:))]
+        fn app_activated(&self, note: &NSNotification) {
+            if let Some(app) = optimizer::notified_app(note) {
+                self.ivars().apps.borrow_mut().activated(&app);
+            }
+        }
+
+        // SAFETY: notification observers receive the NSNotification.
         #[unsafe(method(didWake:))]
         fn did_wake(&self, _note: &NSNotification) {
             // Sample now so a wake does not leave old values up for a whole interval.
@@ -156,6 +186,7 @@ impl Controller {
             plan: RefCell::new(None),
             notices: RefCell::new(None),
             trail_base: RefCell::new(None),
+            apps: RefCell::new(optimizer::Apps::default()),
             space: RefCell::new(None),
             space_ticks: Cell::new(0),
             quit_checks: Cell::new(0),
@@ -201,16 +232,27 @@ impl Controller {
         let _ = this.ivars().root.set(root);
         let _ = this.ivars().scroll.set(scroll);
 
-        // SAFETY: `didWake:` takes the notification; the observer outlives the app run loop.
+        this.ivars().apps.borrow_mut().load();
+        // SAFETY: each selector takes the notification; the observer outlives the app run loop.
         unsafe {
-            NSWorkspace::sharedWorkspace()
-                .notificationCenter()
-                .addObserver_selector_name_object(
-                    this,
-                    sel!(didWake:),
-                    Some(NSWorkspaceDidWakeNotification),
-                    None,
-                );
+            let center = NSWorkspace::sharedWorkspace().notificationCenter();
+            for (selector, name) in [
+                (sel!(didWake:), NSWorkspaceDidWakeNotification),
+                (
+                    sel!(appLaunched:),
+                    NSWorkspaceDidLaunchApplicationNotification,
+                ),
+                (
+                    sel!(appTerminated:),
+                    NSWorkspaceDidTerminateApplicationNotification,
+                ),
+                (
+                    sel!(appActivated:),
+                    NSWorkspaceDidActivateApplicationNotification,
+                ),
+            ] {
+                center.addObserver_selector_name_object(this, selector, Some(name), None);
+            }
         }
         let notifications = prefs::load_notifications();
         this.ivars()

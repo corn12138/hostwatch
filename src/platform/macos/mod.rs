@@ -334,7 +334,9 @@ mod tests {
         assert!(breakdown.free_bytes <= first.memory.total_bytes);
         assert!(first.sources.iter().any(|s| s.source == "vm.swapusage"));
         assert_eq!(first.activity.status, crate::model::RateStatus::Warmup);
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        // Long enough for the tick counters to move on every core; a zero difference is
+        // reported as unknown, which is correct but would fail this check.
+        std::thread::sleep(std::time::Duration::from_secs(1));
         let second = collector.collect(false).unwrap();
         assert_eq!(second.activity.status, crate::model::RateStatus::Ready);
         let cpu = second.activity.cpu_busy_percent.expect("CPU ticks");
