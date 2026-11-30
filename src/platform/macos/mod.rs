@@ -1,6 +1,8 @@
 mod awake;
 mod disk;
+pub mod installer;
 mod processes;
+mod signature;
 mod thermal;
 
 use std::{

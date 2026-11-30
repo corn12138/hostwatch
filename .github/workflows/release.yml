@@ -12,6 +12,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Release notes in the update manifest list commits since the previous tag.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.79.0
       - name: Check tag matches Cargo.toml
         run: |
@@ -19,13 +22,23 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME"
       - run: ./scripts/cargo.sh test --locked
       - run: ./scripts/package-app.sh
+      - name: Sign the update
+        # Installed copies only accept a zip signed with this key (update::PUBLIC_KEY).
+        env:
+          UPDATE_KEY: ${{ secrets.HOSTWATCH_UPDATE_KEY }}
+        run: |
+          test -n "$UPDATE_KEY" || { echo "Set the HOSTWATCH_UPDATE_KEY secret." >&2; exit 1; }
+          key="$RUNNER_TEMP/update-key.pem"
+          printf '%s\n' "$UPDATE_KEY" > "$key"
+          ./scripts/sign-update.sh "$key" > dist/update-darwin-arm64.json
+          rm -f "$key"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/*.zip dist/update-darwin-arm64.json --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/*.zip \
+            gh release create "$GITHUB_REF_NAME" dist/*.zip dist/update-darwin-arm64.json \
               --title "Hostwatch ${GITHUB_REF_NAME#v}" --generate-notes
           fi

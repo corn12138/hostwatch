@@ -18,6 +18,7 @@ use crate::alerts::{Engine, History, Policy, Sample};
 use crate::model::{EventKind, ProcessScan, RateStatus, Severity, SleepBlocker, Snapshot};
 use crate::optimize::Optimizer;
 use crate::space::Space;
+use crate::update::Updater;
 pub use integrations::{Integrations, LoginItem, NoticeAccess};
 pub use issues::{ActiveRule, Current, Group, Issue, Recovery};
 use trail::{Point, RunawayCheck, Trail};
@@ -151,6 +152,7 @@ pub struct Monitor {
     space: Space,
     /// Newest read of what keeps the Mac awake, and when.
     awake: Option<(u64, Result<Vec<SleepBlocker>, String>)>,
+    update: Updater,
 }
 
 impl Monitor {
@@ -177,6 +179,7 @@ impl Monitor {
             trail: Trail::default(),
             runaway: None,
             awake: None,
+            update: Updater::new(env!("CARGO_PKG_VERSION"), true, None),
             space: Space::new(std::env::var_os("HOME").map_or_else(|| "/".into(), Into::into)),
         }
     }
@@ -283,6 +286,15 @@ impl Monitor {
     /// A read of power assertions; never touches samples or the Engine.
     pub fn set_awake(&mut self, at: u64, result: Result<Vec<SleepBlocker>, String>) {
         self.awake = Some((at, result));
+    }
+
+    pub fn update(&self) -> &Updater {
+        &self.update
+    }
+
+    /// Self-update state; never touches samples or the Engine.
+    pub fn update_mut(&mut self) -> &mut Updater {
+        &mut self.update
     }
 
     pub fn space(&self) -> &Space {

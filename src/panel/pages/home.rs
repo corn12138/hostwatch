@@ -144,4 +144,14 @@ pub(crate) fn home(view: &View, blocks: &mut Vec<Block>) {
         }
     }
     awake_hint(view, blocks);
+    if let Some(version) = view.monitor.update().ready() {
+        blocks.push(Block::Buttons(vec![Button::new(
+            tr!(
+                lang,
+                format!("新版本 {version} 已准备好，重启即可更新"),
+                format!("Version {version} is ready; restart to update")
+            ),
+            Command::InstallUpdate,
+        )]));
+    }
 }

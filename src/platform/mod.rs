@@ -6,6 +6,8 @@ mod macos;
 mod windows;
 
 #[cfg(target_os = "macos")]
+pub use macos::installer;
+#[cfg(target_os = "macos")]
 pub use macos::{process_table, scan_processes, sleep_blockers, ProcTable, RankBy};
 
 pub trait Collector {

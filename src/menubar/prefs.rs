@@ -1,4 +1,4 @@
-//! Language and notification preferences, stored in the app's user defaults, and the system's
+//! Language, notification and update preferences, stored in the app's user defaults, and the system's
 //! languages.
 
 use super::*;
@@ -6,6 +6,8 @@ use objc2_foundation::{NSLocale, NSUserDefaults};
 
 const LANGUAGE_KEY: &str = "language";
 const NOTIFICATIONS_KEY: &str = "notifications";
+const AUTO_UPDATE_KEY: &str = "autoUpdate";
+const LAST_UPDATE_CHECK_KEY: &str = "lastUpdateCheck";
 
 pub(super) fn load_choice() -> LanguageChoice {
     autoreleasepool(|_| {
@@ -40,6 +42,38 @@ pub(super) fn save_notifications(on: bool) {
     autoreleasepool(|_| {
         NSUserDefaults::standardUserDefaults()
             .setBool_forKey(on, &NSString::from_str(NOTIFICATIONS_KEY))
+    });
+}
+
+/// Automatic update checks are on unless the person turned them off.
+pub(super) fn load_auto_update() -> bool {
+    autoreleasepool(|_| {
+        let defaults = NSUserDefaults::standardUserDefaults();
+        let key = NSString::from_str(AUTO_UPDATE_KEY);
+        defaults.objectForKey(&key).is_none() || defaults.boolForKey(&key)
+    })
+}
+
+pub(super) fn save_auto_update(on: bool) {
+    autoreleasepool(|_| {
+        NSUserDefaults::standardUserDefaults()
+            .setBool_forKey(on, &NSString::from_str(AUTO_UPDATE_KEY))
+    });
+}
+
+/// When updates were last checked (Unix seconds), so a relaunch does not check again.
+pub(super) fn load_last_update_check() -> Option<u64> {
+    autoreleasepool(|_| {
+        let seconds = NSUserDefaults::standardUserDefaults()
+            .integerForKey(&NSString::from_str(LAST_UPDATE_CHECK_KEY));
+        (seconds > 0).then_some(seconds as u64)
+    })
+}
+
+pub(super) fn save_last_update_check(at: u64) {
+    autoreleasepool(|_| {
+        NSUserDefaults::standardUserDefaults()
+            .setInteger_forKey(at as isize, &NSString::from_str(LAST_UPDATE_CHECK_KEY))
     });
 }
 

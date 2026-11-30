@@ -27,6 +27,7 @@ mod prefs;
 mod render;
 mod rows;
 mod space;
+mod updates;
 mod views;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -50,9 +51,9 @@ use objc2_app_kit::{
     NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
-    ns_string, MainThreadMarker, NSAttributedStringKey, NSDictionary, NSNotification, NSNumber,
-    NSObject, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSRunLoop, NSRunLoopCommonModes,
-    NSSize, NSString, NSTimer, NSURL,
+    ns_string, MainThreadMarker, NSAttributedStringKey, NSBundle, NSDictionary, NSNotification,
+    NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSRunLoop,
+    NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL,
 };
 
 use crate::lang::{Lang, LanguageChoice, Ui};

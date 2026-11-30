@@ -17,6 +17,8 @@ mod panel;
 mod platform;
 #[cfg(any(target_os = "macos", test))]
 mod space;
+#[cfg(any(target_os = "macos", test))]
+mod update;
 
 use std::{
     io::{self, Write},

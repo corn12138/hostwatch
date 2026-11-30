@@ -128,6 +128,17 @@ impl Controller {
             }
             Command::CancelSpace => self.cancel_space(),
             Command::RefreshAwake => self.refresh_awake(),
+            Command::CheckUpdates => self.start_update(now),
+            Command::SetAutoUpdate(on) => {
+                prefs::save_auto_update(on);
+                self.ivars().monitor.borrow_mut().update_mut().automatic = on;
+            }
+            Command::InstallUpdate => {
+                if self.apply_update(true) {
+                    self.terminate();
+                    return;
+                }
+            }
             Command::Reveal(path) => {
                 let result = space::reveal(self.ui().lang, &path);
                 self.ivars()
@@ -223,10 +234,23 @@ impl Controller {
         if self.collect_space(wait, now) {
             changed = true;
         }
+        if let Some(job) = take_if(&self.ivars().update, wait) {
+            let result = job.finish().unwrap_or_else(|| {
+                Err(tr!(
+                    self.ui().lang,
+                    "检查更新时出错，未得到结果",
+                    "The update check failed without a result"
+                )
+                .into())
+            });
+            self.finish_update(result, now);
+            changed = true;
+        }
         let idle = self.ivars().scan.borrow().is_none()
             && self.ivars().plan.borrow().is_none()
             && self.ivars().notices.borrow().is_none()
-            && self.ivars().space.borrow().is_none();
+            && self.ivars().space.borrow().is_none()
+            && self.ivars().update.borrow().is_none();
         if idle {
             if let Some(timer) = self.ivars().poll_timer.borrow_mut().take() {
                 timer.invalidate();
@@ -289,7 +313,14 @@ impl Controller {
         );
     }
 
+    /// Quitting installs a staged update quietly; the next launch is the new version.
     pub(super) fn quit(&self) {
+        self.apply_update(false);
+        self.terminate();
+    }
+
+    /// Stops timers and jobs and exits; nothing is installed.
+    fn terminate(&self) {
         for timer in [
             &self.ivars().timer,
             &self.ivars().ui_timer,
