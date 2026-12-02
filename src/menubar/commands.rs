@@ -313,13 +313,13 @@ impl Controller {
         );
     }
 
-    /// Quitting installs a staged update quietly; the next launch is the new version.
+    /// Quitting installs a staged update quietly (in `willTerminate:`); the next launch is the
+    /// new version.
     pub(super) fn quit(&self) {
-        self.apply_update(false);
         self.terminate();
     }
 
-    /// Stops timers and jobs and exits; nothing is installed.
+    /// Stops timers and jobs and exits.
     fn terminate(&self) {
         for timer in [
             &self.ivars().timer,

@@ -83,14 +83,22 @@ impl Controller {
     }
 
     /// Hands the staged update to the swap helper; with `relaunch`, the new version opens.
-    /// Returns whether an update was handed over.
+    /// Returns whether an update was handed over. Only once per run: quitting after "Restart to
+    /// update" must not start a second helper.
     pub(super) fn apply_update(&self, relaunch: bool) -> bool {
         let staged = self.ivars().monitor.borrow().update().ready().is_some();
-        let (Some(app), true) = (self.ivars().app_path.get(), staged) else {
+        let (Some(app), true, false) = (
+            self.ivars().app_path.get(),
+            staged,
+            self.ivars().update_applied.get(),
+        ) else {
             return false;
         };
         match installer::apply(app, std::process::id(), relaunch) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.ivars().update_applied.set(true);
+                true
+            }
             Err(error) => {
                 self.finish_update(Err(error), now_unix());
                 false
