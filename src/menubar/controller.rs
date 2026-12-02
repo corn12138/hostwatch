@@ -4,9 +4,10 @@ use super::*;
 use crate::monitor::NoticeAccess;
 use notify::Notifier;
 use objc2_app_kit::{
-    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
-    NSWorkspaceDidTerminateApplicationNotification,
+    NSApplicationWillTerminateNotification, NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
 };
+use objc2_foundation::NSNotificationCenter;
 
 pub(super) type ScanJob = Job<Result<ProcessScan, String>>;
 pub(super) type PlanJob = Job<Result<Vec<Candidate>, String>>;
@@ -41,6 +42,8 @@ pub(super) struct Ivars {
     /// Where this Hostwatch.app is, when it can replace itself.
     pub(super) app_path: OnceCell<std::path::PathBuf>,
     pub(super) launched: Instant,
+    /// Set once the swap helper has the staged update.
+    pub(super) update_applied: Cell<bool>,
     /// Running regular apps, kept current from workspace notifications.
     pub(super) apps: RefCell<optimizer::Apps>,
     /// Process counters from the last trail point, for processor use since then.
@@ -120,6 +123,14 @@ define_class!(
         }
 
         // SAFETY: notification observers receive the NSNotification.
+        #[unsafe(method(willTerminate:))]
+        fn will_terminate(&self, _note: &NSNotification) {
+            // However Hostwatch quits (its menu, the Dock, logout, shutdown), a staged update is
+            // put in place once it has exited.
+            self.apply_update(false);
+        }
+
+        // SAFETY: notification observers receive the NSNotification.
         #[unsafe(method(appLaunched:))]
         fn app_launched(&self, note: &NSNotification) {
             if let Some(app) = optimizer::notified_app(note) {
@@ -195,6 +206,7 @@ impl Controller {
             update: RefCell::new(None),
             app_path: OnceCell::new(),
             launched: Instant::now(),
+            update_applied: Cell::new(false),
             space: RefCell::new(None),
             space_ticks: Cell::new(0),
             quit_checks: Cell::new(0),
@@ -261,6 +273,12 @@ impl Controller {
             ] {
                 center.addObserver_selector_name_object(this, selector, Some(name), None);
             }
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                this,
+                sel!(willTerminate:),
+                Some(NSApplicationWillTerminateNotification),
+                None,
+            );
         }
         let notifications = prefs::load_notifications();
         this.ivars()

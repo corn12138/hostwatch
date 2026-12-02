@@ -1,7 +1,8 @@
 #!/bin/sh
 # Signs the packaged zip with the release key and prints update-darwin-arm64.json, the manifest
 # Hostwatch.app checks for updates. The key is a P-256 private key in PEM; its public half is
-# update::PUBLIC_KEY in the app. Notes are the commit subjects since the previous tag.
+# update::PUBLIC_KEY in the app. Notes are the commit subjects (merges left out) since the
+# previous tag.
 # Usage: scripts/sign-update.sh KEY.pem > dist/update-darwin-arm64.json
 set -eu
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -23,7 +24,7 @@ fi
 signature=$(openssl dgst -sha256 -sign "$key" "$zip" | base64 | tr -d '\n')
 size=$(wc -c < "$zip" | tr -d ' ')
 previous=$(git describe --tags --abbrev=0 "v$version^" 2>/dev/null || true)
-notes=$(git log --format='- %s' ${previous:+"$previous..HEAD"} | grep -v '^- Release v' | head -20)
+notes=$(git log --no-merges --format='- %s' ${previous:+"$previous..HEAD"} | grep -v '^- Release v' | head -20)
 python3 -I - "$version" "$zip" "$size" "$signature" "$notes" <<'PY'
 import datetime, json, sys
 version, zip_path, size, signature, notes = sys.argv[1:6]
