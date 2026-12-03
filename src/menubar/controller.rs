@@ -37,6 +37,9 @@ pub(super) struct Ivars {
     /// The folder-size scan in flight, if any.
     pub(super) space: RefCell<Option<space::SpaceJob>>,
     pub(super) space_ticks: Cell<u32>,
+    /// The Free up scan or Trash move in flight, if any.
+    pub(super) cleanup: RefCell<Option<cleanup::CleanupJob>>,
+    pub(super) cleanup_ticks: Cell<u32>,
     /// The update check in flight, if any.
     pub(super) update: RefCell<Option<updates::UpdateJob>>,
     /// Where this Hostwatch.app is, when it can replace itself.
@@ -111,6 +114,7 @@ define_class!(
                 MENU_PROCESSES => self.handle(Command::Go(Route::Processes)),
                 MENU_SETTINGS => self.handle(Command::Go(Route::Settings)),
                 MENU_AWAKE => self.handle(Command::Go(Route::Awake)),
+                MENU_FREE_UP => self.handle(Command::Go(Route::FreeUp)),
                 MENU_QUIT => self.handle(Command::Quit),
                 _ => {}
             }
@@ -217,6 +221,8 @@ impl Controller {
             trail_base: RefCell::new(None),
             apps: RefCell::new(optimizer::Apps::default()),
             update: RefCell::new(None),
+            cleanup: RefCell::new(None),
+            cleanup_ticks: Cell::new(0),
             app_path: OnceCell::new(),
             launched: Instant::now(),
             update_applied: Cell::new(false),

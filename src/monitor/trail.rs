@@ -110,6 +110,10 @@ impl Trail {
             .map_or(true, |p| now.saturating_sub(p.at) >= EVERY)
     }
 
+    pub fn newest(&self) -> Option<&Point> {
+        self.points.back()
+    }
+
     pub fn push(&mut self, point: Point) {
         if self.points.back().is_some_and(|p| p.at >= point.at) {
             return;
