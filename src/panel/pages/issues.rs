@@ -123,12 +123,22 @@ pub(crate) fn handling(view: &View, group: Group, blocks: &mut Vec<Block>) {
     } else {
         buttons.push(
             Button::new(
-                tr!(lang, "哪些文件夹占用空间", "What uses space"),
-                Command::Go(Route::Space),
+                tr!(lang, "找可清理的内容", "Find things to clear"),
+                Command::Go(Route::FreeUp),
             )
             .primary(),
         );
+        buttons.push(Button::new(
+            tr!(lang, "哪些文件夹占用空间", "What uses space"),
+            Command::Go(Route::Space),
+        ));
         buttons.push(open);
+    }
+    if group == Group::Memory {
+        buttons.push(Button::new(
+            tr!(lang, "释放内存", "Free up memory"),
+            Command::Go(Route::FreeUp),
+        ));
     }
     let (detail, resource) = match group {
         Group::Memory => (

@@ -290,6 +290,10 @@ pub(crate) fn disk_detail(view: &View, blocks: &mut Vec<Block>) {
     ));
     let mut buttons = vec![
         Button::new(
+            tr!(lang, "找可清理的内容", "Find things to clear"),
+            Command::Go(Route::FreeUp),
+        ),
+        Button::new(
             tr!(lang, "哪些文件夹占用空间", "What uses space"),
             Command::Go(Route::Space),
         ),

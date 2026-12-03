@@ -697,6 +697,7 @@ fn every_route() -> Vec<Route> {
         Route::Space,
         Route::Awake,
         Route::About,
+        Route::FreeUp,
     ];
     for resource in [
         Resource::Memory,
@@ -1440,4 +1441,98 @@ fn updates_section_follows_the_updater() {
     let settings = page_for(&terminal, Route::Settings);
     assert!(has(&settings, "只有 Hostwatch.app 能自动更新"));
     assert!(!commands(&settings).contains(&Command::CheckUpdates));
+}
+
+#[test]
+fn free_up_page_scans_ticks_and_reports_the_move() {
+    use crate::cleanup::{Item, Moved};
+    use std::path::PathBuf;
+    let mut monitor = Monitor::new(30);
+    monitor.record(Ok(at(snapshot(Pressure::Warning, 300 * GIB), 0)), 0);
+    let idle = page_for(&monitor, Route::FreeUp);
+    assert!(has(&idle, "内存压力：偏高"));
+    assert!(has(&idle, "不需要“清理内存”工具"));
+    assert!(commands(&idle).contains(&Command::Optimize(Group::Memory)));
+    assert!(commands(&idle).contains(&Command::ScanCleanup));
+
+    assert!(monitor.cleanup_mut().begin_scan(1));
+    monitor.cleanup_mut().progress(5000);
+    let scanning = page_for(&monitor, Route::FreeUp);
+    assert!(has(&scanning, "正在扫描…已查看 5000 项"));
+    assert!(commands(&scanning).contains(&Command::CancelCleanup));
+
+    let item = |rule: &'static str, name: &str, bytes, selected, in_use| Item {
+        rule,
+        name: name.into(),
+        paths: vec![PathBuf::from("/Users/me/Library/Caches/x")],
+        bytes,
+        partial: false,
+        in_use,
+        selected,
+    };
+    monitor.cleanup_mut().scanned(
+        vec![
+            item(
+                "app_caches",
+                "com.example.browser",
+                3_000_000_000,
+                true,
+                false,
+            ),
+            item("tool_caches", "huggingface", 2_000_000_000, false, false),
+            item(
+                "app_caches",
+                "com.example.editor",
+                1_000_000_000,
+                false,
+                true,
+            ),
+            item("logs", "", 500_000_000, true, false),
+        ],
+        2,
+    );
+    let ready = page_for(&monitor, Route::FreeUp);
+    assert!(has(
+        &ready,
+        "[x] com.example.browser · 应用缓存 3.0 GB · 应用会按需重新生成"
+    ));
+    assert!(has(&ready, "[ ] huggingface · 命令行工具缓存"));
+    assert!(has(&ready, "默认不勾选"));
+    assert!(has(&ready, "正在使用，先退出该应用"));
+    assert!(has(&ready, "[x] 应用日志 0.5 GB"));
+    assert!(has(&ready, "移到废纸篓（2 项，3.5 GB）"));
+    assert!(has(&ready, "Hostwatch 不会替你清空"));
+    let toggles: Vec<Command> = ready
+        .blocks
+        .iter()
+        .flat_map(|b| match b {
+            Block::Checks(checks) => checks.iter().map(|c| c.command.clone()).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(toggles.len(), 4);
+    assert_eq!(toggles[1], Command::ToggleClean(1));
+    assert_english(&monitor, "free up ready");
+
+    let chosen = monitor.cleanup_mut().begin_trash(3);
+    assert_eq!(chosen.len(), 2);
+    monitor.cleanup_mut().trashed(
+        Moved {
+            bytes: 3_000_000_000,
+            count: 1,
+            failed: vec![("logs".into(), "busy.log: in use".into())],
+        },
+        4,
+    );
+    let done = page_for(&monitor, Route::FreeUp);
+    assert!(has(&done, "已把 1 项（3.0 GB）移到废纸篓"));
+    assert!(has(&done, "未移动 logs：busy.log: in use"));
+    assert!(has(&done, "清空废纸篓后才会真正腾出空间"));
+    assert_english(&monitor, "free up done");
+
+    // Disk and memory issues lead here.
+    let mut disk = Monitor::new(30);
+    disk.record(Ok(at(snapshot(Pressure::Normal, 4 * GIB), 0)), 0);
+    assert!(commands(&page_for(&disk, Route::Handling(Group::Disk)))
+        .contains(&Command::Go(Route::FreeUp)));
 }

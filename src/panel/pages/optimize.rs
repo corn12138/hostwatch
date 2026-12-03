@@ -6,12 +6,16 @@ pub(crate) fn optimize(view: &View, group: Group, blocks: &mut Vec<Block>) {
         blocks.push(Block::Text(
             tr!(
                 lang,
-                "磁盘空间需要你确认哪些文件可以删除，Hostwatch 不会自动删除任何文件。",
-                "Only you can decide which files to delete; Hostwatch never deletes files."
+                "磁盘空间需要你确认哪些文件可以删除，Hostwatch 不会自动删除任何文件；可以在“释放磁盘空间与内存”中挑选会重新生成的缓存移到废纸篓。",
+                "Only you can decide which files to delete; Hostwatch never deletes files on its own. In “Free up disk space and memory” you can pick caches that are rebuilt automatically and move them to the Trash."
             )
             .into(),
         ));
         blocks.push(Block::Buttons(vec![
+            Button::new(
+                tr!(lang, "找可清理的内容", "Find things to clear"),
+                Command::Go(Route::FreeUp),
+            ),
             Button::new(
                 tr!(lang, "哪些文件夹占用空间", "What uses space"),
                 Command::Go(Route::Space),

@@ -4,6 +4,7 @@ pub mod installer;
 mod processes;
 mod signature;
 mod thermal;
+mod trash;
 
 use std::{
     ffi::CString,
@@ -17,6 +18,7 @@ use crate::model::{Memory, MemoryBreakdown, Pressure, Snapshot, SourceStatus, Sw
 pub use awake::sleep_blockers;
 pub use processes::{process_table, scan_processes, ProcTable, RankBy};
 use thermal::ThermalReader;
+pub use trash::trash;
 
 // libc deprecates its Mach port bindings; declare the few stable libSystem symbols directly.
 extern "C" {

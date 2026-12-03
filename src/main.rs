@@ -4,6 +4,8 @@ mod lang;
 mod activity;
 mod advice;
 mod alerts;
+#[cfg(any(target_os = "macos", test))]
+mod cleanup;
 mod cli;
 #[cfg(target_os = "macos")]
 mod menubar;

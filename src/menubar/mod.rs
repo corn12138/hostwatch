@@ -16,6 +16,7 @@
 //! buttons, cards, block layouts, grouped rows, footer), `views` (custom NSView classes) and `draw` (native drawing).
 
 mod blocks;
+mod cleanup;
 mod commands;
 mod controller;
 mod draw;
@@ -79,6 +80,7 @@ pub(super) const MENU_PROCESSES: isize = 9001;
 pub(super) const MENU_SETTINGS: isize = 9002;
 pub(super) const MENU_QUIT: isize = 9003;
 pub(super) const MENU_AWAKE: isize = 9004;
+pub(super) const MENU_FREE_UP: isize = 9005;
 
 pub(super) fn now_unix() -> u64 {
     SystemTime::now()

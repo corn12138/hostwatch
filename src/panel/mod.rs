@@ -58,6 +58,8 @@ pub enum Route {
     Awake,
     /// What the figures mean and the alert rules.
     About,
+    /// What can be cleared to free disk space and memory.
+    FreeUp,
 }
 
 impl Route {
@@ -76,6 +78,7 @@ impl Route {
             Route::Space => tr!(lang, "占用空间", "Space"),
             Route::Awake => tr!(lang, "阻止睡眠", "Keeping awake"),
             Route::About => tr!(lang, "数据说明", "About the data"),
+            Route::FreeUp => tr!(lang, "释放空间", "Free up"),
         }
     }
 }
@@ -140,6 +143,11 @@ pub enum Command {
     CancelSpace,
     /// Read power assertions again.
     RefreshAwake,
+    ScanCleanup,
+    CancelCleanup,
+    ToggleClean(usize),
+    /// Move the ticked cleanup items to the Trash.
+    TrashSelected,
     CheckUpdates,
     SetAutoUpdate(bool),
     /// Quit, swap in the staged update and reopen.
@@ -315,6 +323,9 @@ pub fn page(monitor: &Monitor, route: Route, back: Option<Route>, now: u64, ui: 
                 Route::Processes => tr!(lang, "占用内存最多的进程", "Top memory users").into(),
                 Route::Settings => tr!(lang, "设置", "Settings").into(),
                 Route::About => tr!(lang, "数据说明", "About the data").into(),
+                Route::FreeUp => {
+                    tr!(lang, "释放磁盘空间与内存", "Free up disk space and memory").into()
+                }
                 Route::Space => tr!(lang, "哪些文件夹占用空间", "What uses space").into(),
                 Route::Awake => tr!(lang, "什么在阻止睡眠", "What keeps the Mac awake").into(),
                 Route::Issues => tr!(lang, "需要注意的问题", "Issues needing attention").into(),
@@ -345,6 +356,7 @@ pub fn page(monitor: &Monitor, route: Route, back: Option<Route>, now: u64, ui: 
         Route::Space => pages::space(&view, &mut blocks),
         Route::Awake => pages::awake(&view, &mut blocks),
         Route::About => pages::about(&view, &mut blocks),
+        Route::FreeUp => pages::free_up(&view, &mut blocks),
     }
     let every = interval_label(lang, monitor.interval());
     Page {

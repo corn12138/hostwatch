@@ -127,6 +127,15 @@ impl Controller {
                 self.start_space(root, now);
             }
             Command::CancelSpace => self.cancel_space(),
+            Command::ScanCleanup => self.start_cleanup_scan(now),
+            Command::CancelCleanup => self.cancel_cleanup(),
+            Command::ToggleClean(index) => self
+                .ivars()
+                .monitor
+                .borrow_mut()
+                .cleanup_mut()
+                .toggle(index),
+            Command::TrashSelected => self.trash_selected(now),
             Command::RefreshAwake => self.refresh_awake(),
             Command::CheckUpdates => self.start_update(now),
             Command::SetAutoUpdate(on) => {
@@ -234,6 +243,9 @@ impl Controller {
         if self.collect_space(wait, now) {
             changed = true;
         }
+        if self.collect_cleanup(wait, now) {
+            changed = true;
+        }
         if let Some(job) = take_if(&self.ivars().update, wait) {
             let result = job.finish().unwrap_or_else(|| {
                 Err(tr!(
@@ -250,6 +262,7 @@ impl Controller {
             && self.ivars().plan.borrow().is_none()
             && self.ivars().notices.borrow().is_none()
             && self.ivars().space.borrow().is_none()
+            && self.ivars().cleanup.borrow().is_none()
             && self.ivars().update.borrow().is_none();
         if idle {
             if let Some(timer) = self.ivars().poll_timer.borrow_mut().take() {
@@ -273,6 +286,11 @@ impl Controller {
             (
                 tr!(lang, "进程内存排行", "Top memory users"),
                 MENU_PROCESSES,
+                "",
+            ),
+            (
+                tr!(lang, "释放磁盘空间与内存", "Free up disk space and memory"),
+                MENU_FREE_UP,
                 "",
             ),
             (
@@ -330,8 +348,9 @@ impl Controller {
                 timer.invalidate();
             }
         }
-        // A folder scan can run for seconds; ask it to stop before waiting for it.
+        // Scans can run for seconds; ask them to stop before waiting for them.
         self.cancel_space();
+        self.cancel_cleanup();
         self.collect_jobs(true);
         if let Some(popover) = self.ivars().popover.get() {
             popover.close();

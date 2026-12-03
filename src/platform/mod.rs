@@ -8,7 +8,7 @@ mod windows;
 #[cfg(target_os = "macos")]
 pub use macos::installer;
 #[cfg(target_os = "macos")]
-pub use macos::{process_table, scan_processes, sleep_blockers, ProcTable, RankBy};
+pub use macos::{process_table, scan_processes, sleep_blockers, trash, ProcTable, RankBy};
 
 pub trait Collector {
     fn collect(&mut self, processes: bool) -> Result<Snapshot, String>;

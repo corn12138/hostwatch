@@ -217,8 +217,8 @@ pub(crate) fn about(view: &View, blocks: &mut Vec<Block>) {
     blocks.push(Block::Note(
         tr!(
             lang,
-            "Hostwatch 只读取系统统计、不上传任何数据、不在磁盘上保存历史；唯一的联网是开着自动更新时向 GitHub 下载发布信息与新版本。只有你在“一键优化”中确认后才会请所选应用正常退出，只有你打开“登录时打开”后才会登记登录项。",
-            "Hostwatch only reads system statistics, uploads nothing and keeps no history on disk; its only network use is fetching release information and new versions from GitHub while automatic updates are on. It asks apps to quit only after you confirm in Optimize, and registers a login item only when you turn on Open at login."
+            "Hostwatch 只读取系统统计、不上传任何数据、不在磁盘上保存历史；唯一的联网是开着自动更新时向 GitHub 下载发布信息与新版本。只有你在“一键优化”中确认后才会请所选应用正常退出，只有你在“释放磁盘空间与内存”中确认后才会把所选缓存移到废纸篓（不会清空废纸篓），只有你打开“登录时打开”后才会登记登录项。",
+            "Hostwatch only reads system statistics, uploads nothing and keeps no history on disk; its only network use is fetching release information and new versions from GitHub while automatic updates are on. It asks apps to quit only after you confirm in Optimize, moves caches to the Trash (never emptying it) only after you confirm in Free up, and registers a login item only when you turn on Open at login."
         )
         .into(),
     ));

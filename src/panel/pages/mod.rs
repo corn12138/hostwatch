@@ -2,6 +2,7 @@
 
 mod awake;
 mod detail;
+mod freeup;
 mod home;
 mod issues;
 mod optimize;
@@ -12,6 +13,7 @@ mod space;
 use super::*;
 pub(crate) use awake::{awake, awake_hint};
 pub(crate) use detail::{cpu_detail, disk_detail, memory_detail, thermal_detail};
+pub(crate) use freeup::free_up;
 pub(crate) use home::home;
 pub(crate) use issues::{handling, issues};
 pub(crate) use optimize::optimize;
