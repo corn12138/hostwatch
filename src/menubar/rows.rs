@@ -150,15 +150,8 @@ impl Kit<'_> {
             }
             card.addSubview(&content);
             let route = Command::Go(Route::Detail(*resource));
-            // SAFETY: `perform:` is defined on Controller, which lives for the whole app.
-            let overlay = unsafe {
-                NSButton::buttonWithTitle_target_action(
-                    ns_string!(""),
-                    Some(self.target),
-                    Some(sel!(perform:)),
-                    mtm,
-                )
-            };
+            // `perform:` is defined on Controller, which lives for the whole app.
+            let overlay = FirstClickButton::push(ns_string!(""), self.target);
             overlay.setBordered(false);
             overlay.setTag(self.tag(&route));
             overlay.setAccessibilityLabel(Some(&NSString::from_str(label)));
@@ -233,15 +226,8 @@ impl Kit<'_> {
             size.setAlignment(NSTextAlignment::Right);
             self.put(&card, &size, w - 82.0, top + (ROW - h) / 2.0, 70.0, h);
             if let Some(command) = &row.command {
-                // SAFETY: `perform:` is defined on Controller, which lives for the whole app.
-                let overlay = unsafe {
-                    NSButton::buttonWithTitle_target_action(
-                        ns_string!(""),
-                        Some(self.target),
-                        Some(sel!(perform:)),
-                        mtm,
-                    )
-                };
+                // `perform:` is defined on Controller, which lives for the whole app.
+                let overlay = FirstClickButton::push(ns_string!(""), self.target);
                 overlay.setBordered(false);
                 overlay.setTag(self.tag(command));
                 overlay.setAccessibilityLabel(Some(&NSString::from_str(&format!(

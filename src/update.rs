@@ -204,6 +204,12 @@ impl Updater {
         true
     }
 
+    /// Putting a staged update in place failed. Shown like a failed check, so the person sees
+    /// why and can check again (which downloads it anew).
+    pub fn install_failed(&mut self, error: String, now: u64) {
+        self.phase = Phase::Failed { at: now, error };
+    }
+
     pub fn finish(&mut self, result: Result<Checked, String>, now: u64) {
         if !matches!(self.phase, Phase::Working { .. }) {
             return;
@@ -291,6 +297,19 @@ mod tests {
         let mut terminal = Updater::new("0.3.0", true, None);
         terminal.set_unavailable("not an app".into());
         assert!(!terminal.due(0) && !terminal.begin(0));
+        // A staged update that cannot be put in place says so instead of failing silently.
+        let mut stuck = Updater::new("0.3.0", true, None);
+        stuck.begin(0);
+        stuck.finish(
+            Ok(Checked::Staged {
+                version: "0.4.0".into(),
+                notes: String::new(),
+            }),
+            1,
+        );
+        stuck.install_failed("no permission".into(), 2);
+        assert!(matches!(stuck.phase(), Phase::Failed { error, .. } if error == "no permission"));
+        assert!(stuck.begin(3), "and can be checked again");
         let mut failing = Updater::new("0.3.0", true, None);
         failing.begin(0);
         failing.finish(Err("offline".into()), 1);

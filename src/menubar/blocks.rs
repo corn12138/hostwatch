@@ -259,15 +259,9 @@ impl Kit<'_> {
                         );
                     }
                     cy += 6.0;
-                    // SAFETY: `perform:` is defined on the target, which lives for the whole app.
-                    let control = unsafe {
-                        NSButton::checkboxWithTitle_target_action(
-                            &NSString::from_str(&check.title),
-                            Some(self.target),
-                            Some(sel!(perform:)),
-                            mtm,
-                        )
-                    };
+                    // `perform:` is defined on the target, which lives for the whole app.
+                    let control =
+                        FirstClickButton::checkbox(&NSString::from_str(&check.title), self.target);
                     control.setTag(self.tag(&check.command));
                     control.setState(if check.checked {
                         NSControlStateValueOn

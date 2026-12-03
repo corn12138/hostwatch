@@ -100,7 +100,12 @@ impl Controller {
                 true
             }
             Err(error) => {
-                self.finish_update(Err(error), now_unix());
+                // `finish_update` only accepts the result of a running check.
+                self.ivars()
+                    .monitor
+                    .borrow_mut()
+                    .update_mut()
+                    .install_failed(error, now_unix());
                 false
             }
         }
