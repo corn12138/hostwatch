@@ -176,6 +176,19 @@ define_class!(
     }
 );
 
+/// Brings Hostwatch forward so its popover becomes the key window. macOS 14 replaced
+/// `activateIgnoringOtherApps:` (which it may ignore) with `activate`; macOS 13 has only the old.
+fn activate(mtm: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(mtm);
+    let modern: bool = unsafe { msg_send![&*app, respondsToSelector: sel!(activate)] };
+    if modern {
+        app.activate();
+    } else {
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+    }
+}
+
 impl Controller {
     pub(super) fn new(
         mtm: MainThreadMarker,
@@ -525,8 +538,7 @@ impl Controller {
         let Some(button) = self.ivars().status_item.get().and_then(|i| i.button(mtm)) else {
             return;
         };
-        #[allow(deprecated)]
-        NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+        activate(mtm);
         popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
         if let (Some(root), Some(window)) = (
             self.ivars().root.get(),

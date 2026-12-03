@@ -1,6 +1,8 @@
 //! Custom NSView classes: a non-drawing flipped container, a drawn shape and the popover root
 //! that turns Escape into Back / close.
 
+use objc2::ClassType;
+
 use super::*;
 
 define_class!(
@@ -96,3 +98,48 @@ define_class!(
         }
     }
 );
+
+define_class!(
+    // SAFETY: NSButton subclass with no extra requirements; it does not implement Drop.
+    #[unsafe(super(NSButton, NSControl, NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "HostwatchButton"]
+    pub(super) struct FirstClickButton;
+
+    impl FirstClickButton {
+        // SAFETY: signature matches `-[NSView acceptsFirstMouse:]`.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&AnyObject>) -> bool {
+            // The popover of a menu-bar app is often not the key window when it opens; without
+            // this, the first click on a button only activates the window and does nothing.
+            true
+        }
+    }
+);
+
+impl FirstClickButton {
+    /// A push button sending `perform:` to `target`, pressed by the first click.
+    pub(super) fn push(title: &NSString, target: &AnyObject) -> Retained<NSButton> {
+        // SAFETY: the class method returns an autoreleased instance of the receiving class.
+        unsafe {
+            msg_send![
+                Self::class(),
+                buttonWithTitle: title,
+                target: Some(target),
+                action: Some(sel!(perform:))
+            ]
+        }
+    }
+
+    pub(super) fn checkbox(title: &NSString, target: &AnyObject) -> Retained<NSButton> {
+        // SAFETY: as above.
+        unsafe {
+            msg_send![
+                Self::class(),
+                checkboxWithTitle: title,
+                target: Some(target),
+                action: Some(sel!(perform:))
+            ]
+        }
+    }
+}

@@ -103,16 +103,8 @@ impl<'a> Kit<'a> {
     }
 
     pub(super) fn button(&self, button: &Button) -> Retained<NSButton> {
-        let mtm = self.mtm;
-        // SAFETY: `perform:` is defined on Controller, which lives for the whole app.
-        let control = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(&button.title),
-                Some(self.target),
-                Some(sel!(perform:)),
-                mtm,
-            )
-        };
+        // `perform:` is defined on Controller, which lives for the whole app.
+        let control = FirstClickButton::push(&NSString::from_str(&button.title), self.target);
         control.setTag(self.tag(&button.command));
         control.setEnabled(button.enabled);
         if button.primary {
