@@ -33,6 +33,8 @@ pub struct Integrations {
     pub login: LoginItem,
     /// Why the last change of the login item failed, until the next change.
     pub login_error: Option<String>,
+    /// A live reading beside the menu-bar icon; off unless the person turns it on.
+    pub readout: bool,
 }
 
 impl Default for Integrations {
@@ -42,6 +44,7 @@ impl Default for Integrations {
             access: NoticeAccess::Unavailable,
             login: LoginItem::Unavailable,
             login_error: None,
+            readout: false,
         }
     }
 }

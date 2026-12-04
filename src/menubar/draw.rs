@@ -63,7 +63,7 @@ pub(super) fn dashed(path: &NSBezierPath) {
     unsafe { path.setLineDash_count_phase(pattern.as_ptr(), 2, 0.0) };
 }
 
-pub(super) fn draw(shape: &Shape, bounds: NSRect) {
+pub(super) fn draw(shape: &Shape, bounds: NSRect, hover: Option<f64>) {
     let (w, h) = (bounds.size.width, bounds.size.height);
     match shape {
         Shape::Card(tone) => {
@@ -124,11 +124,11 @@ pub(super) fn draw(shape: &Shape, bounds: NSRect) {
                 }
             }
         }
-        Shape::Chart(chart, compact) => draw_chart(chart, *compact, w, h),
+        Shape::Chart(chart, compact) => draw_chart(chart, *compact, w, h, hover),
     }
 }
 
-pub(super) fn draw_chart(chart: &Chart, compact: bool, w: f64, h: f64) {
+pub(super) fn draw_chart(chart: &Chart, compact: bool, w: f64, h: f64, hover: Option<f64>) {
     let (left, right, top, bottom) = if compact {
         (1.0, 3.0, 2.0, 2.0)
     } else {
@@ -225,4 +225,28 @@ pub(super) fn draw_chart(chart: &Chart, compact: bool, w: f64, h: f64) {
         path.setLineWidth(if compact { 1.2 } else { 1.6 });
         path.stroke();
     }
+    let Some(px) = hover.filter(|_| !compact && span > 0.0) else {
+        return;
+    };
+    let t = chart.t0 + (((px - left) / pw).clamp(0.0, 1.0) * span) as u64;
+    let (Some((at, value)), Some(text)) = (chart.nearest(t), chart.hover_text(t)) else {
+        return;
+    };
+    let (cx, cy) = (x(at), y(value));
+    NSColor::secondaryLabelColor().setFill();
+    NSBezierPath::fillRect(rect(cx.floor(), top, 1.0, ph));
+    line.setFill();
+    NSBezierPath::bezierPathWithOvalInRect(rect(cx - 3.5, cy - 3.5, 7.0, 7.0)).fill();
+    // A small label above the plot, kept inside the chart on either edge.
+    let attributes = text_attributes(11.0, &NSColor::labelColor());
+    let string = NSString::from_str(&text);
+    // SAFETY: the attribute dictionary holds an NSFont and an NSColor under the matching keys.
+    let width = unsafe { string.sizeWithAttributes(Some(&attributes)).width } + 10.0;
+    let lx = (cx - width / 2.0).clamp(left, (left + pw - width).max(left));
+    NSColor::windowBackgroundColor()
+        .colorWithAlphaComponent(0.92)
+        .setFill();
+    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(lx, top, width, 17.0), 4.0, 4.0)
+        .fill();
+    draw_text(&text, lx + 5.0, top + 1.5, 11.0, &NSColor::labelColor(), 0);
 }

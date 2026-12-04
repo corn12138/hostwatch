@@ -1536,3 +1536,21 @@ fn free_up_page_scans_ticks_and_reports_the_move() {
     assert!(commands(&page_for(&disk, Route::Handling(Group::Disk)))
         .contains(&Command::Go(Route::FreeUp)));
 }
+
+#[test]
+fn hovering_a_chart_names_the_nearest_point_and_nothing_inside_a_gap() {
+    let mut monitor = Monitor::new(30);
+    for t in [0, 30, 60, 300, 330] {
+        let mut s = at(snapshot(Pressure::Normal, 300 * GIB), t);
+        s.activity = ready(0.0, (t / 10) as f64);
+        monitor.record(Ok(s), t);
+    }
+    let chart = cpu_chart(Lang::Zh, &monitor);
+    assert_eq!(chart.nearest(33), Some((30, 3.0)));
+    assert_eq!(chart.hover_text(58), Some(format!("{} · 6%", clock(60))));
+    // 60..300 has no samples: a gap, so no value is invented there.
+    assert_eq!(chart.nearest(180), None);
+    assert_eq!(chart.nearest(330).map(|p| p.0), Some(330));
+    let empty = cpu_chart(Lang::Zh, &Monitor::new(30));
+    assert_eq!(empty.hover_text(0), None);
+}
