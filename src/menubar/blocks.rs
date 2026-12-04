@@ -268,10 +268,13 @@ impl Kit<'_> {
                     } else {
                         NSControlStateValueOff
                     });
+                    let whole = NSString::from_str(&format!("{}\n{}", check.title, check.detail));
                     control.setAccessibilityLabel(Some(&NSString::from_str(&format!(
                         "{}，{}",
                         check.title, check.detail
                     ))));
+                    // The title and detail are both cut to fit one row; hovering shows both.
+                    control.setToolTip(Some(&whole));
                     control.sizeToFit();
                     let height = control.frame().size.height;
                     let (detail, dh) = self.label(
@@ -283,6 +286,7 @@ impl Kit<'_> {
                         false,
                     );
                     detail.setAlignment(NSTextAlignment::Right);
+                    detail.setToolTip(Some(&whole));
                     let dw = detail
                         .sizeThatFits(NSSize::new(inner, 30.0))
                         .width

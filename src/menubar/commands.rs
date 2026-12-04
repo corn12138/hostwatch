@@ -114,6 +114,11 @@ impl Controller {
                     notifier.authorize();
                 }
             }
+            Command::SetReadout(on) => {
+                prefs::save_readout(on);
+                self.ivars().monitor.borrow_mut().integrations_mut().readout = on;
+                self.refresh_status();
+            }
             Command::SetOpenAtLogin(on) => {
                 let error = notify::set_login_item(on).err();
                 self.ivars()

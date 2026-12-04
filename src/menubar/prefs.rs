@@ -7,6 +7,7 @@ use objc2_foundation::{NSLocale, NSUserDefaults};
 const LANGUAGE_KEY: &str = "language";
 const NOTIFICATIONS_KEY: &str = "notifications";
 const AUTO_UPDATE_KEY: &str = "autoUpdate";
+const READOUT_KEY: &str = "menubarReadout";
 const LAST_UPDATE_CHECK_KEY: &str = "lastUpdateCheck";
 
 pub(super) fn load_choice() -> LanguageChoice {
@@ -42,6 +43,19 @@ pub(super) fn save_notifications(on: bool) {
     autoreleasepool(|_| {
         NSUserDefaults::standardUserDefaults()
             .setBool_forKey(on, &NSString::from_str(NOTIFICATIONS_KEY))
+    });
+}
+
+/// The menu-bar reading is off unless the person turned it on.
+pub(super) fn load_readout() -> bool {
+    autoreleasepool(|_| {
+        NSUserDefaults::standardUserDefaults().boolForKey(&NSString::from_str(READOUT_KEY))
+    })
+}
+
+pub(super) fn save_readout(on: bool) {
+    autoreleasepool(|_| {
+        NSUserDefaults::standardUserDefaults().setBool_forKey(on, &NSString::from_str(READOUT_KEY))
     });
 }
 

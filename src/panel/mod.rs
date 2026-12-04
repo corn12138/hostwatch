@@ -11,6 +11,7 @@ mod format;
 mod notices;
 mod pages;
 mod reading;
+mod readout;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,7 @@ pub use format::{clock, interval_label, percent, rate, span};
 pub(crate) use format::{tool_label, tool_path};
 pub use notices::{notices, Notice};
 use reading::*;
+pub use readout::{readout, Reading};
 use summary::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +140,8 @@ pub enum Command {
     SetLanguage(LanguageChoice),
     SetNotifications(bool),
     SetOpenAtLogin(bool),
+    /// Show a live reading beside the menu-bar icon.
+    SetReadout(bool),
     /// Measure what is inside this folder (an absolute path inside home).
     ScanFolder(String),
     CancelSpace,
