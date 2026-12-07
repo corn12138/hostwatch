@@ -345,15 +345,23 @@ mod tests {
         assert_eq!(second.activity.status, crate::model::RateStatus::Ready);
         let cpu = second.activity.cpu_busy_percent.expect("CPU ticks");
         assert!((0.0..=100.0).contains(&cpu));
-        // The purgeable query runs in the background; give it time before the third sample.
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        let third = collector.collect(false).unwrap();
-        assert!(third
-            .disk
-            .as_ref()
-            .unwrap()
-            .important_available_bytes
-            .is_some());
+        // The purgeable query runs in the background and can take seconds while other tests
+        // load the disk, so sample until it has answered rather than after a fixed wait.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let answered = loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let sample = collector.collect(false).unwrap();
+            let answered = sample
+                .disk
+                .as_ref()
+                .unwrap()
+                .important_available_bytes
+                .is_some();
+            if answered || std::time::Instant::now() >= deadline {
+                break answered;
+            }
+        };
+        assert!(answered, "the purgeable-space query never answered");
         let disk = second.disk.as_ref().expect("statfs");
         assert!(disk.usable_bytes() >= disk.available_bytes);
         assert!(disk.usable_bytes() <= disk.total_bytes);
