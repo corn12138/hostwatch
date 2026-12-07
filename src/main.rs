@@ -19,6 +19,8 @@ mod panel;
 mod platform;
 #[cfg(any(target_os = "macos", test))]
 mod space;
+#[cfg(test)]
+mod testdir;
 #[cfg(any(target_os = "macos", test))]
 mod update;
 
