@@ -53,6 +53,7 @@ pub(crate) fn settings(view: &View, blocks: &mut Vec<Block>) {
         Command::TogglePause,
     )]));
     notifications(view, blocks);
+    menu_bar(view, blocks);
     open_at_login(view, blocks);
     updates(view, blocks);
     // Each option is written in its own language so it stays recognizable either way.
@@ -445,4 +446,25 @@ fn updates(view: &View, blocks: &mut Vec<Block>) {
     if !buttons.is_empty() {
         blocks.push(Block::Buttons(buttons));
     }
+}
+
+fn menu_bar(view: &View, blocks: &mut Vec<Block>) {
+    let lang = view.lang;
+    blocks.push(Block::Heading(
+        tr!(lang, "菜单栏读数", "Menu bar reading").into(),
+    ));
+    blocks.push(on_off(
+        lang,
+        view.monitor.integrations().readout,
+        true,
+        Command::SetReadout,
+    ));
+    blocks.push(Block::Note(
+        tr!(
+            lang,
+            "打开后在图标旁显示简短读数，随每次采样更新、不做动画，不增加耗电；关闭时只显示图标。",
+            "Shows a short reading beside the icon, updated with each sample and never animated, so it costs no extra power. Off shows the icon alone."
+        )
+        .into(),
+    ));
 }

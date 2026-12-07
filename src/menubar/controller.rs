@@ -27,7 +27,8 @@ pub(super) struct Ivars {
     /// Commands of the rendered page; a control's tag is its index + 1.
     pub(super) commands: RefCell<Vec<Command>>,
     pub(super) more_button: RefCell<Option<Retained<NSButton>>>,
-    pub(super) status: RefCell<Option<(Tone, String)>>,
+    /// What the status item shows now: tone, sentence, and the optional reading beside it.
+    pub(super) status: RefCell<Option<(Tone, String, Option<panel::Reading>)>>,
     pub(super) rendered: Cell<Option<(Health, Route)>>,
     pub(super) closed_at: Cell<Option<Instant>>,
     pub(super) scan: RefCell<Option<ScanJob>>,
@@ -299,6 +300,7 @@ impl Controller {
                 None,
             );
         }
+        this.ivars().monitor.borrow_mut().integrations_mut().readout = prefs::load_readout();
         let notifications = prefs::load_notifications();
         this.ivars()
             .monitor
@@ -391,9 +393,24 @@ impl Controller {
     }
 
     pub(super) fn refresh_status(&self) {
-        let (tone, title) =
-            panel::conclusion(&self.ivars().monitor.borrow(), now_unix(), self.ui());
-        let status = (tone, title);
+        let (tone, title, reading) = {
+            let monitor = self.ivars().monitor.borrow();
+            let (tone, title) = panel::conclusion(&monitor, now_unix(), self.ui());
+            let shown = self
+                .ivars()
+                .status
+                .borrow()
+                .as_ref()
+                .and_then(|s| s.2.clone());
+            let reading = monitor
+                .integrations()
+                .readout
+                .then(|| panel::readout(&monitor, self.ui().lang, shown.as_ref()))
+                .flatten();
+            (tone, title, reading)
+        };
+        let status = (tone, title, reading);
+        // Nothing is redrawn unless what the menu bar shows actually changed.
         if self.ivars().status.borrow().as_ref() == Some(&status) {
             return;
         }
@@ -401,7 +418,7 @@ impl Controller {
         let Some(button) = self.ivars().status_item.get().and_then(|i| i.button(mtm)) else {
             return;
         };
-        let (tone, title) = &status;
+        let (tone, title, reading) = &status;
         let name = match tone {
             Tone::Ok | Tone::Neutral => "gauge.with.dots.needle.33percent",
             Tone::Warning => "exclamationmark.triangle",
@@ -423,7 +440,17 @@ impl Controller {
             Some(image) => {
                 image.setTemplate(true);
                 button.setImage(Some(&image));
-                button.setTitle(ns_string!(""));
+                match reading {
+                    Some(text) => {
+                        // Fixed-width digits, so the item does not shift as numbers change.
+                        button.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+                            12.0,
+                            unsafe { NSFontWeightRegular },
+                        )));
+                        button.setTitle(&NSString::from_str(&format!(" {}", text.text)));
+                    }
+                    None => button.setTitle(ns_string!("")),
+                }
             }
             None => button.setTitle(ns_string!("HW")),
         }

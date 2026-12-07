@@ -43,13 +43,13 @@ use objc2_app_kit::{
     NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey,
     NSAccessibilityPriorityLevel, NSApplication, NSApplicationActivationPolicy, NSBezierPath,
     NSButton, NSCellImagePosition, NSColor, NSControl, NSControlStateValueOff,
-    NSControlStateValueOn, NSFont, NSFontAttributeName, NSFontWeight, NSFontWeightMedium,
+    NSControlStateValueOn, NSEvent, NSFont, NSFontAttributeName, NSFontWeight, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSImage,
     NSImageScaling, NSImageSymbolConfiguration, NSImageView, NSLineBreakMode, NSMenu, NSMenuItem,
     NSPopover, NSPopoverBehavior, NSPopoverDelegate, NSResponder, NSRunningApplication, NSScreen,
     NSScrollView, NSStatusBar, NSStatusItem, NSStringDrawing, NSTextAlignment, NSTextField,
-    NSVariableStatusItemLength, NSView, NSViewController, NSWorkspace,
-    NSWorkspaceDidWakeNotification,
+    NSTrackingArea, NSTrackingAreaOptions, NSVariableStatusItemLength, NSView, NSViewController,
+    NSWorkspace, NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSAttributedStringKey, NSBundle, NSDictionary, NSNotification,

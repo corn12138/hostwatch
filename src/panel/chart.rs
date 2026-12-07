@@ -316,3 +316,28 @@ pub fn temperature_chart(lang: Lang, monitor: &Monitor) -> Chart {
         |s| s.cpu_celsius,
     )
 }
+
+impl Chart {
+    /// The recorded point nearest `t`. Inside a gap (or on an empty chart) there is nothing to
+    /// show, so hovering there shows nothing rather than a neighbour's value.
+    pub fn nearest(&self, t: u64) -> Option<(u64, f64)> {
+        if self.empty.is_some() || self.gaps.iter().any(|g| g.from < t && t < g.to) {
+            return None;
+        }
+        self.segments
+            .iter()
+            .flatten()
+            .min_by_key(|(at, _)| at.abs_diff(t))
+            .copied()
+    }
+
+    /// "14:03:20 · 42%" for the point nearest `t`, shown while the pointer rests on the chart.
+    pub fn hover_text(&self, t: u64) -> Option<String> {
+        let (at, value) = self.nearest(t)?;
+        let value = match self.unit.as_str() {
+            "%" => format!("{value:.0}%"),
+            unit => format!("{value:.1} {unit}"),
+        };
+        Some(format!("{} · {value}", clock(at)))
+    }
+}

@@ -229,6 +229,12 @@ impl Kit<'_> {
                 // `perform:` is defined on Controller, which lives for the whole app.
                 let overlay = FirstClickButton::push(ns_string!(""), self.target);
                 overlay.setBordered(false);
+                // The full-row button sits over the labels, so it carries their full text.
+                overlay.setToolTip(Some(&NSString::from_str(&format!(
+                    "{}  {}",
+                    row.name.trim_end_matches(" ›"),
+                    row.size
+                ))));
                 overlay.setTag(self.tag(command));
                 overlay.setAccessibilityLabel(Some(&NSString::from_str(&format!(
                     "{} {}",

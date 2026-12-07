@@ -36,10 +36,20 @@
 
 不跟的：清理 / 卸载 / 应用更新（Mole 已做好，且违背只读承诺）、自动结束进程（与安全定位冲突）、风扇控制、天气。
 
+## 互动与「动起来」的方式（2026-12-03）
+
+- **Mole**：菜单栏实时显示 CPU / 内存 / 网速，或随负载变速的奔跑动画（来自 RunCat），右键快捷菜单。
+- **Stats**：13 种菜单栏小组件（迷你折线、柱状、饼图、转速表等）；官方 FAQ 承认定时读取不便宜，建议只开需要的模块。
+- **iStat Menus 7**：点按下拉看历史图；论坛用户要求恢复 v6 的悬停历史。
+- **Hostwatch 的做法**：只做事件驱动的互动（悬停完整文字、图表十字线读数），面板关闭时零开销；菜单栏读数可选、默认关，取整加滞后；不做常驻动画。实测见 validation.md。
+
 ## 来源
 
 - Mole：<https://mole.fit/releases>、<https://mole.tw93.fun/blog/why-is-my-mac-so-slow>；本机实测见本次会话（2026-11-02，1.18.0，公证的 Developer ID 版本）。
 - System Sentinel：<https://andrewbaker.ninja/2026/10/19/system-sentinel-a-menu-bar-doctor-for-your-mac/>
 - iStat Menus：<https://bjango.com/help/istatmenus7/rules/>、<https://apps.apple.com/app/id6499559693>
 - Stats：<https://project-awesome.org/r/exelban-stats>
+- Mole 文档：<https://mole.tw93.fun/docs>
+- Stats：<https://mac-stats.com/>、<https://cdn.jsdelivr.net/gh/exelban/stats@master/README.md>
+- iStat Menus 论坛：<https://forums.macrumors.com/threads/istat-menus-7-0-brings-comprehensive-redesign-and-new-features.2432615/>
 - 综述：<https://cindori.com/reviews/best-istat-menus-alternatives-mac>

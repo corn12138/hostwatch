@@ -53,6 +53,9 @@ impl<'a> Kit<'a> {
             field.setPreferredMaxLayoutWidth(width);
         } else {
             field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            // A one-line label may be cut off; hovering shows it whole. AppKit only keeps the
+            // string, so this costs nothing until the pointer rests on it.
+            field.setToolTip(Some(&string));
         }
         let height = field
             .sizeThatFits(NSSize::new(width, 10_000.0))
