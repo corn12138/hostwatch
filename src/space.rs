@@ -345,26 +345,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    struct Dir(PathBuf);
-
-    impl Dir {
-        fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "hostwatch-space-{name}-{}-{:?}",
-                std::process::id(),
-                std::thread::current().id()
-            ));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            Dir(path)
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::testdir::Dir;
 
     fn write(path: &Path, bytes: usize) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -384,7 +365,7 @@ mod tests {
 
     #[test]
     fn sizes_folders_without_following_links_or_counting_hard_links_twice() {
-        let dir = Dir::new("sizes");
+        let dir = Dir::new("space-sizes");
         let root = &dir.0;
         write(&root.join("big/a/one.bin"), 2_000_000);
         write(&root.join("big/two.bin"), 1_000_000);
@@ -419,7 +400,7 @@ mod tests {
 
     #[test]
     fn guarded_folders_are_listed_but_not_entered_unless_chosen() {
-        let dir = Dir::new("guarded");
+        let dir = Dir::new("space-guarded");
         let root = &dir.0;
         write(&root.join("Documents/report.bin"), 1_000_000);
         write(&root.join("Library/Containers/app/data.bin"), 1_000_000);
@@ -443,7 +424,7 @@ mod tests {
 
     #[test]
     fn cancelled_and_over_budget_scans_report_what_they_measured() {
-        let dir = Dir::new("stop");
+        let dir = Dir::new("space-stop");
         let root = &dir.0;
         // Three folders of many small subfolders: 3 × 40 × 20 entries, past the first check.
         for i in 0..3 {

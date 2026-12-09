@@ -176,23 +176,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    struct Dir(PathBuf);
-
-    impl Dir {
-        fn new(name: &str) -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("hostwatch-installer-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            Dir(path)
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::testdir::Dir;
 
     fn fake_app(at: &Path, id: &str, version: &str, marker: &str) {
         let contents = at.join("Contents");
@@ -291,7 +275,7 @@ mod tests {
 
     #[test]
     fn stages_a_verified_update_then_swaps_it_in_and_deletes_the_old_app() {
-        let dir = Dir::new("swap");
+        let dir = Dir::new("installer-swap");
         let apps = dir.0.join("Applications");
         let app = apps.join(APP);
         fake_app(&app, BUNDLE_ID, "0.3.0", "old");
@@ -331,7 +315,7 @@ mod tests {
 
     #[test]
     fn refuses_tampered_or_foreign_updates_and_leaves_nothing_behind() {
-        let dir = Dir::new("refuse");
+        let dir = Dir::new("installer-refuse");
         let app = dir.0.join("Applications").join(APP);
         fake_app(&app, BUNDLE_ID, "0.3.0", "old");
         let (mut zip, key, manifest) = release(&dir.0, BUNDLE_ID, "0.4.0");
