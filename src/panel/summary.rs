@@ -177,6 +177,7 @@ pub(crate) fn issue_status(lang: Lang, issue: &Issue) -> (Tone, &'static str) {
         Group::Cpu => tr!(lang, "持续很高", "Stays high"),
         Group::Disk if critical => tr!(lang, "空间严重不足", "Critically low"),
         Group::Disk => tr!(lang, "空间不足", "Low"),
+        Group::DiskActivity => tr!(lang, "读写繁忙", "Busy"),
         Group::Thermal if critical => tr!(lang, "过热", "Overheating"),
         Group::Thermal => tr!(lang, "偏热", "Hot"),
     };
@@ -192,6 +193,12 @@ pub(crate) fn resource_row(view: &View, resource: Resource) -> Block {
         Resource::Disk => Group::Disk,
         Resource::Thermal => Group::Thermal,
     };
+    // A full disk matters more than a busy one; both belong to the disk row.
+    let issue = issue_for(view, group).or_else(|| {
+        (resource == Resource::Disk)
+            .then(|| issue_for(view, Group::DiskActivity))
+            .flatten()
+    });
     let shown = shown(view);
     let dim = shown.is_some_and(|(_, old)| old);
     let (mut tone, mut status): (Tone, String) = match view.health {
@@ -282,7 +289,7 @@ pub(crate) fn resource_row(view: &View, resource: Resource) -> Block {
                 }
             }
         }
-        if let Some(issue) = issue_for(view, group) {
+        if let Some(issue) = issue {
             let (t, s) = issue_status(lang, issue);
             (tone, status) = (t, s.into());
         }
@@ -293,7 +300,7 @@ pub(crate) fn resource_row(view: &View, resource: Resource) -> Block {
             }
             _ => {}
         }
-    } else if let Some(issue) = issue_for(view, group) {
+    } else if let Some(issue) = issue {
         // A failed attempt keeps the issue: show it, not a reassuring "unknown" alone.
         let (t, s) = issue_status(lang, issue);
         (tone, status) = (
@@ -302,7 +309,9 @@ pub(crate) fn resource_row(view: &View, resource: Resource) -> Block {
         );
     }
     if let Some(Graphic::Bar { tone: bar, .. }) = &mut graphic {
-        *bar = if matches!(tone, Tone::Warning | Tone::Critical) {
+        // The bar shows space, which a busy disk says nothing about.
+        let space = issue.is_some_and(|i| i.group == group);
+        *bar = if space && matches!(tone, Tone::Warning | Tone::Critical) {
             tone
         } else {
             Tone::Neutral

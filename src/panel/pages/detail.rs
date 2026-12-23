@@ -1,5 +1,9 @@
 use super::*;
 
+/// Bytes per second below which traffic is not worth a row.
+const DISK_SHOWN: f64 = 0.1e6;
+const DISK_ROWS: usize = 5;
+
 fn open_activity_monitor(lang: Lang) -> Button {
     Button::new(
         open_tool_title(lang, Tool::ActivityMonitor),
@@ -224,8 +228,8 @@ pub(crate) fn disk_detail(view: &View, blocks: &mut Vec<Block>) {
             blocks.push(Block::Text(
                 tr!(
                     lang,
-                    "这是启动磁盘（Data 卷）还剩多少空间，和“储存空间”设置、访达一样包含 macOS 需要时会自动清掉的缓存。空间太少时，系统更新、保存文件和交换都会受影响。这里只显示容量，不显示读写速度或磁盘健康。",
-                    "Free space on the startup disk (Data volume). Like Storage settings and Finder, it includes caches macOS clears by itself when space is needed. Too little space affects system updates, saving files and swap. Only capacity is shown, not disk speed or health."
+                    "这是启动磁盘（Data 卷）还剩多少空间，和“储存空间”设置、访达一样包含 macOS 需要时会自动清掉的缓存。空间太少时，系统更新、保存文件和交换都会受影响。磁盘健康不在这里显示。",
+                    "Free space on the startup disk (Data volume). Like Storage settings and Finder, it includes caches macOS clears by itself when space is needed. Too little space affects system updates, saving files and swap. Disk health is not shown."
                 )
                 .into(),
             ));
@@ -280,6 +284,7 @@ pub(crate) fn disk_detail(view: &View, blocks: &mut Vec<Block>) {
             ));
         }
     }
+    disk_users(view, blocks);
     blocks.push(Block::Note(
         tr!(
             lang,
@@ -313,6 +318,65 @@ pub(crate) fn disk_detail(view: &View, blocks: &mut Vec<Block>) {
             "file system capacity (statfs), purgeable space from macOS"
         ),
     )));
+}
+
+/// Who read and wrote the most lately, from the record the app keeps anyway.
+fn disk_users(view: &View, blocks: &mut Vec<Block>) {
+    let lang = view.lang;
+    blocks.push(Block::Heading(
+        tr!(lang, "谁在读写磁盘", "What is using the disk").into(),
+    ));
+    let Some((covered, end, users)) = view.monitor.trail().disk_users() else {
+        blocks.push(Block::Text(
+            tr!(
+                lang,
+                "记录还不够，再采样一两次后显示；暂停时不会更新。",
+                "Not enough record yet; shown after another sample or two, not while paused."
+            )
+            .into(),
+        ));
+        return;
+    };
+    let (length, end) = (span(lang, covered), hm(end));
+    let rows: Vec<(String, String)> = users
+        .iter()
+        .filter(|used| used.disk.total() >= DISK_SHOWN)
+        .take(DISK_ROWS)
+        .map(|used| {
+            (
+                display_name(lang, &used.name),
+                disk_traffic(lang, used.disk),
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        blocks.push(Block::Text(tr!(
+            lang,
+            format!("截至 {end} 的{length}里，没有哪个应用在明显读写磁盘。"),
+            format!("No app read or wrote much in the {length} up to {end}.")
+        )));
+    } else {
+        blocks.push(Block::Text(tr!(
+            lang,
+            format!("截至 {end} 的{length}平均："),
+            format!("Average over the {length} up to {end}:")
+        )));
+        blocks.push(Block::Facts(rows));
+    }
+    if issue_for(view, Group::DiskActivity).is_some() {
+        blocks.push(Block::Buttons(vec![Button::new(
+            tr!(lang, "读写繁忙怎么办", "What to do about disk activity"),
+            Command::Go(Route::Handling(Group::DiskActivity)),
+        )]));
+    }
+    blocks.push(Block::Note(
+        tr!(
+            lang,
+            "应用含辅助进程，后台进程平均 ≥ 1 MB/s 才记录。macOS 不让普通应用读取系统进程的读写量，所以聚焦索引、时间机器等不在其中；磁盘很忙而这里没有时，多半是它们。",
+            "Apps include their helpers; background processes are noted from 1 MB/s. macOS does not let ordinary apps read this for system processes, so Spotlight indexing, Time Machine and the like are missing; if the disk is busy but nothing shows here, it is probably one of them."
+        )
+        .into(),
+    ));
 }
 
 pub(crate) fn thermal_detail(view: &View, blocks: &mut Vec<Block>) {

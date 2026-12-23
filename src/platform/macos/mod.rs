@@ -128,7 +128,7 @@ impl Collector for MacCollector {
             top_processes = scan_processes(RankBy::Resident)?.top;
             limitations.push("进程仅列出可读取的 RSS 前五名；活动监视器“内存”列是物理内存占用（JSON 中的 footprint_bytes），两者不能直接求和或据此判定泄漏。".into());
         }
-        limitations.push("磁盘 I/O 吞吐与延迟尚未采集；容量充足不代表磁盘不繁忙。".into());
+        limitations.push("这次采样不含磁盘读写量，延迟未测量；容量充足不代表磁盘不繁忙。".into());
         if !self.thermal.has_sensors() {
             limitations.push("本机未能读取芯片温度传感器，只提供系统散热等级。".into());
         }

@@ -120,6 +120,8 @@ pub(crate) fn handling(view: &View, group: Group, blocks: &mut Vec<Block>) {
             Button::new(tr!(lang, "一键优化", "Optimize"), Command::Optimize(group)).primary(),
         );
         buttons.push(open);
+    } else if group == Group::DiskActivity {
+        buttons.push(open.primary());
     } else {
         buttons.push(
             Button::new(
@@ -149,7 +151,9 @@ pub(crate) fn handling(view: &View, group: Group, blocks: &mut Vec<Block>) {
             tr!(lang, "查看处理器详情", "Processor details"),
             Resource::Cpu,
         ),
-        Group::Disk => (tr!(lang, "查看磁盘详情", "Disk details"), Resource::Disk),
+        Group::Disk | Group::DiskActivity => {
+            (tr!(lang, "查看磁盘详情", "Disk details"), Resource::Disk)
+        }
         Group::Thermal => (
             tr!(lang, "查看温度详情", "Temperature details"),
             Resource::Thermal,

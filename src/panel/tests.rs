@@ -557,6 +557,7 @@ fn optimize_page_from_analysis_to_checked_outcomes() {
         bundle_id: None,
         footprint_bytes: gib * GIB,
         cpu_percent: 0.0,
+        disk: DiskRate::default(),
         processes: 4,
         active,
         selected,
@@ -771,6 +772,7 @@ fn english_pages_contain_no_chinese_in_any_state() {
             bundle_id: None,
             footprint_bytes: 2 * GIB,
             cpu_percent: 40.0,
+            disk: DiskRate::default(),
             processes: 3,
             active: true,
             selected: true,
@@ -1038,6 +1040,7 @@ fn notices_name_the_heaviest_open_apps() {
         bundle_id: None,
         footprint_bytes,
         cpu_percent,
+        disk: DiskRate::default(),
         processes: 1,
         active: false,
         selected: false,
@@ -1097,6 +1100,7 @@ fn issue_page_shows_what_rose_before_it_started() {
         name: key.into(),
         footprint,
         cpu_percent: cpu,
+        disk: None,
         background: false,
         active: false,
     };
@@ -1279,6 +1283,7 @@ fn a_runaway_process_raises_a_processor_issue_the_whole_mac_misses() {
         name: "PerfPowerServices".into(),
         footprint: 0,
         cpu_percent: cpu,
+        disk: None,
         background: true,
         active: false,
     };
@@ -1330,6 +1335,71 @@ fn a_runaway_process_raises_a_processor_issue_the_whole_mac_misses() {
         });
         assert!(notices(&monitor, t, ZH).is_empty());
     }
+    assert!(monitor.issues().is_empty());
+}
+
+#[test]
+fn sustained_disk_traffic_names_the_app_and_never_suggests_deleting() {
+    use crate::monitor::trail::{AppUse, Point, EVERY};
+    let sync = |mb: f64| AppUse {
+        key: "com.example.sync".into(),
+        name: "Sync".into(),
+        footprint: 0,
+        cpu_percent: Some(3.0),
+        disk: Some(DiskRate {
+            read: 10e6,
+            written: mb * 1e6,
+        }),
+        background: false,
+        active: false,
+    };
+    let disk = Route::Detail(Resource::Disk);
+    let mut monitor = Monitor::new(30);
+    monitor.record(Ok(normal(0)), 0);
+    assert!(has(&page_for(&monitor, disk), "记录还不够"));
+    let mut t = 0;
+    let mut notified = Vec::new();
+    for _ in 0..12 {
+        t += EVERY;
+        monitor.record(Ok(normal(t)), t);
+        monitor.record_trail(Point {
+            at: t,
+            apps: vec![sync(90.0)],
+        });
+        notified.extend(notices(&monitor, t, ZH));
+    }
+    assert_eq!(notified.len(), 1, "said once");
+    assert_eq!(notified[0].title, "有程序一直在大量读写磁盘");
+    assert!(notified[0]
+        .body()
+        .contains("Sync 5 分钟平均写入 90.0 MB/s、读取 10.0 MB/s（不在前台）"));
+    let issues = monitor.issues();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].group, Group::DiskActivity);
+    // Busy is not full: nothing here clears space or quits an app midway through a copy.
+    let handling = commands(&page_for(&monitor, Route::Handling(Group::DiskActivity)));
+    assert!(handling.contains(&Command::Open(Tool::ActivityMonitor)));
+    assert!(!handling.contains(&Command::Go(Route::FreeUp)));
+    assert!(!handling.contains(&Command::Optimize(Group::DiskActivity)));
+    let detail = page_for(&monitor, disk);
+    assert!(has(&detail, "写入 90.0 MB/s、读取 10.0 MB/s"));
+    let overview = home(&monitor, t);
+    assert_eq!(resource(&overview, Resource::Disk).1, "读写繁忙");
+    assert!(commands(&detail).contains(&Command::Go(Route::Handling(Group::DiskActivity))));
+    assert_english(&monitor, "disk activity");
+
+    let mut said_recovered = false;
+    for _ in 0..12 {
+        t += EVERY;
+        monitor.record(Ok(normal(t)), t);
+        monitor.record_trail(Point {
+            at: t,
+            apps: vec![sync(0.0)],
+        });
+        assert!(notices(&monitor, t, ZH).is_empty());
+        said_recovered |= has(&home(&monitor, t), "磁盘读写已恢复正常");
+    }
+    assert!(said_recovered);
     assert!(monitor.issues().is_empty());
 }
 
