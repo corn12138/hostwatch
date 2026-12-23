@@ -352,23 +352,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    struct Dir(PathBuf);
-
-    impl Dir {
-        fn new(name: &str) -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("hostwatch-cleanup-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            Dir(path)
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::testdir::Dir;
 
     fn file(path: &Path, bytes: u64) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -391,7 +375,7 @@ mod tests {
 
     #[test]
     fn finds_rebuildable_data_and_ticks_only_what_is_cheap_and_not_in_use() {
-        let dir = Dir::new("scan");
+        let dir = Dir::new("cleanup-scan");
         let home = &dir.0;
         file(
             &home.join("Library/Caches/com.example.browser/a.bin"),
