@@ -357,8 +357,8 @@ impl Controller {
         self.cancel_space();
         self.cancel_cleanup();
         self.collect_jobs(true);
-        if let Some(popover) = self.ivars().popover.get() {
-            popover.close();
+        if let Some(panel) = self.panel() {
+            panel.popover.close();
         }
         if let Some(item) = self.ivars().status_item.get() {
             NSStatusBar::systemStatusBar().removeStatusItem(item);

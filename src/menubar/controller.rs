@@ -3,6 +3,7 @@
 use super::*;
 use crate::monitor::NoticeAccess;
 use notify::Notifier;
+use objc2::Message;
 use objc2_app_kit::{
     NSApplicationWillTerminateNotification, NSWorkspaceDidActivateApplicationNotification,
     NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
@@ -13,13 +14,20 @@ pub(super) type ScanJob = Job<Result<ProcessScan, String>>;
 pub(super) type PlanJob = Job<Result<Vec<Candidate>, String>>;
 pub(super) type NoticeJob = Job<Vec<Notice>>;
 
+/// The popover and its fixed views. They exist only while it is shown: a closed `NSPopover` keeps
+/// its window, and with it graphics memory and a wakeup for every mouse movement.
+#[derive(Clone)]
+pub(super) struct Panel {
+    pub(super) popover: Retained<NSPopover>,
+    pub(super) root: Retained<RootView>,
+    pub(super) scroll: Retained<NSScrollView>,
+}
+
 pub(super) struct Ivars {
     pub(super) monitor: RefCell<Monitor>,
     pub(super) collector: RefCell<Box<dyn Collector>>,
     pub(super) status_item: OnceCell<Retained<NSStatusItem>>,
-    pub(super) popover: OnceCell<Retained<NSPopover>>,
-    pub(super) root: OnceCell<Retained<RootView>>,
-    pub(super) scroll: OnceCell<Retained<NSScrollView>>,
+    pub(super) panel: RefCell<Option<Panel>>,
     pub(super) timer: RefCell<Option<Retained<NSTimer>>>,
     pub(super) ui_timer: RefCell<Option<Retained<NSTimer>>>,
     pub(super) poll_timer: RefCell<Option<Retained<NSTimer>>>,
@@ -204,9 +212,7 @@ impl Controller {
             monitor: RefCell::new(Monitor::new(interval)),
             collector: RefCell::new(collector),
             status_item: OnceCell::new(),
-            popover: OnceCell::new(),
-            root: OnceCell::new(),
-            scroll: OnceCell::new(),
+            panel: RefCell::new(None),
             timer: RefCell::new(None),
             ui_timer: RefCell::new(None),
             poll_timer: RefCell::new(None),
@@ -248,29 +254,6 @@ impl Controller {
             button.setImagePosition(NSCellImagePosition::ImageLeading);
         }
         let _ = this.ivars().status_item.set(item);
-
-        let root = RootView::alloc(mtm).set_ivars(RootIvars {
-            controller: OnceCell::new(),
-        });
-        let root: Retained<RootView> =
-            unsafe { msg_send![super(root), initWithFrame: rect(0.0, 0.0, WIDTH, 200.0)] };
-        let _ = root.ivars().controller.set(Weak::from_retained(this));
-        let scroll =
-            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(0.0, 0.0, WIDTH, 160.0));
-        scroll.setHasVerticalScroller(true);
-        scroll.setAutohidesScrollers(true);
-        scroll.setDrawsBackground(false);
-        root.addSubview(&scroll);
-        let controller = NSViewController::new(mtm);
-        controller.setView(&root);
-        let popover = NSPopover::new(mtm);
-        popover.setBehavior(NSPopoverBehavior::Transient);
-        popover.setAnimates(false);
-        popover.setContentViewController(Some(&controller));
-        popover.setDelegate(Some(ProtocolObject::from_ref(&**this)));
-        let _ = this.ivars().popover.set(popover);
-        let _ = this.ivars().root.set(root);
-        let _ = this.ivars().scroll.set(scroll);
 
         this.ivars().apps.borrow_mut().load();
         // SAFETY: each selector takes the notification; the observer outlives the app run loop.
@@ -464,7 +447,7 @@ impl Controller {
     }
 
     pub(super) fn announce(&self, text: &str) {
-        let Some(root) = self.ivars().root.get() else {
+        let Some(Panel { root, .. }) = self.panel() else {
             return;
         };
         let message = NSString::from_str(text);
@@ -476,7 +459,7 @@ impl Controller {
         // SAFETY: `root` is a live view; the user info uses the documented keys and value types.
         unsafe {
             NSAccessibilityPostNotificationWithUserInfo(
-                root,
+                &root,
                 NSAccessibilityAnnouncementRequestedNotification,
                 Some(&info),
             )
@@ -534,16 +517,48 @@ impl Controller {
     }
 
     pub(super) fn shown(&self) -> bool {
-        self.ivars().popover.get().is_some_and(|p| p.isShown())
+        self.panel().is_some_and(|p| p.popover.isShown())
+    }
+
+    pub(super) fn panel(&self) -> Option<Panel> {
+        self.ivars().panel.borrow().clone()
+    }
+
+    fn new_panel(&self) -> Panel {
+        let mtm = self.mtm();
+        let root = RootView::alloc(mtm).set_ivars(RootIvars {
+            controller: OnceCell::new(),
+        });
+        let root: Retained<RootView> =
+            unsafe { msg_send![super(root), initWithFrame: rect(0.0, 0.0, WIDTH, 200.0)] };
+        let _ = root
+            .ivars()
+            .controller
+            .set(Weak::from_retained(&self.retain()));
+        let scroll =
+            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(0.0, 0.0, WIDTH, 160.0));
+        scroll.setHasVerticalScroller(true);
+        scroll.setAutohidesScrollers(true);
+        scroll.setDrawsBackground(false);
+        root.addSubview(&scroll);
+        let controller = NSViewController::new(mtm);
+        controller.setView(&root);
+        let popover = NSPopover::new(mtm);
+        popover.setBehavior(NSPopoverBehavior::Transient);
+        popover.setAnimates(false);
+        popover.setContentViewController(Some(&controller));
+        popover.setDelegate(Some(ProtocolObject::from_ref(self)));
+        Panel {
+            popover,
+            root,
+            scroll,
+        }
     }
 
     pub(super) fn toggle_popover(&self) {
         let mtm = self.mtm();
-        let Some(popover) = self.ivars().popover.get() else {
-            return;
-        };
-        if popover.isShown() {
-            popover.close();
+        if let Some(panel) = self.panel().filter(|p| p.popover.isShown()) {
+            panel.popover.close();
             return;
         }
         // The click on the status item that dismissed a transient popover must not reopen it.
@@ -567,17 +582,20 @@ impl Controller {
         if let Some(notifier) = self.ivars().notifier.get() {
             notifier.refresh();
         }
-        self.render(true);
         let Some(button) = self.ivars().status_item.get().and_then(|i| i.button(mtm)) else {
             return;
         };
+        let panel = self.new_panel();
+        *self.ivars().panel.borrow_mut() = Some(panel.clone());
+        self.render(true);
         activate(mtm);
-        popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
-        if let (Some(root), Some(window)) = (
-            self.ivars().root.get(),
-            self.ivars().root.get().and_then(|r| r.window()),
-        ) {
-            window.makeFirstResponder(Some(root));
+        panel.popover.showRelativeToRect_ofView_preferredEdge(
+            button.bounds(),
+            &button,
+            NSRectEdge::MinY,
+        );
+        if let Some(window) = panel.root.window() {
+            window.makeFirstResponder(Some(&panel.root));
         }
         *self.ivars().ui_timer.borrow_mut() = Some(self.new_timer(5.0, sel!(uiTick:)));
     }
@@ -590,15 +608,12 @@ impl Controller {
         self.ivars().rendered.set(None);
         self.ivars().commands.borrow_mut().clear();
         *self.ivars().more_button.borrow_mut() = None;
-        if let Some(scroll) = self.ivars().scroll.get() {
-            scroll.setDocumentView(None);
-        }
-        if let Some(root) = self.ivars().root.get() {
-            for view in root.subviews().iter() {
-                if Some(&*view) != self.ivars().scroll.get().map(|s| s.as_ref() as &NSView) {
-                    view.removeFromSuperview();
-                }
-            }
+        let panel = self.ivars().panel.borrow_mut().take();
+        if let Some(panel) = panel {
+            panel.popover.setContentViewController(None);
+            // The popover is still on the stack here, calling its delegate; the pool lets it go
+            // once this event is over.
+            let _ = Retained::autorelease_ptr(panel.popover);
         }
     }
 
@@ -606,8 +621,8 @@ impl Controller {
         let depth = self.ivars().routes.borrow().len();
         if depth > 1 {
             self.handle(Command::Back);
-        } else if let Some(popover) = self.ivars().popover.get() {
-            popover.close();
+        } else if let Some(panel) = self.panel() {
+            panel.popover.close();
         }
     }
 }
