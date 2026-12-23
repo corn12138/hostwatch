@@ -122,9 +122,9 @@ pub(crate) fn about(view: &View, blocks: &mut Vec<Block>) {
         ),
         (
             "磁盘空间",
-            "启动磁盘 Data 卷的可用容量，按 10 亿字节为 1 GB，与“储存空间”设置一样包含系统可自动释放的空间；不包括读写速度或磁盘健康。",
+            "启动磁盘 Data 卷的可用容量，按 10 亿字节为 1 GB，与“储存空间”设置一样包含系统可自动释放的空间；不包括磁盘健康。",
             "Disk space",
-            "Free space on the startup Data volume, with 1 GB = 1,000,000,000 bytes and, like Storage settings, including space macOS can free by itself. Not disk speed or health.",
+            "Free space on the startup Data volume, with 1 GB = 1,000,000,000 bytes and, like Storage settings, including space macOS can free by itself. Disk health is not included.",
         ),
         (
             "温度",
@@ -140,9 +140,9 @@ pub(crate) fn about(view: &View, blocks: &mut Vec<Block>) {
         ),
         (
             "开始之前",
-            "每 30 秒记录一次已打开应用（含辅助进程）和较忙后台进程的内存与处理器用量，只在内存中保留约 10 分钟、不写入磁盘；用来说明问题开始前谁在上升，并发现持续 5 分钟占满一个核心的单个进程。",
+            "每 30 秒记录一次已打开应用（含辅助进程）和较忙后台进程的内存、处理器与磁盘读写量，只在内存中保留约 10 分钟、不写入磁盘；用来说明问题开始前谁在上升，并发现持续约 5 分钟占满一个核心或大量读写磁盘的单个应用或进程。读不到系统进程（如聚焦索引、时间机器）的用量。",
             "Before it started",
-            "Every 30 seconds Hostwatch notes the memory and CPU of each open app (with its helpers) and of busy background processes, kept in memory for about 10 minutes and never written to disk; it shows what was rising before an issue and catches a single process keeping a core busy for 5 minutes.",
+            "Every 30 seconds Hostwatch notes the memory, CPU and disk traffic of each open app (with its helpers) and of busy background processes, kept in memory for about 10 minutes and never written to disk; it shows what was rising before an issue and catches a single app or process keeping a core or the disk busy for about 5 minutes. System processes such as Spotlight indexing or Time Machine cannot be read.",
         ),
         (
             "进程排行",
@@ -276,8 +276,8 @@ fn notifications(view: &View, blocks: &mut Vec<Block>) {
         ),
         (NoticeAccess::Allowed, true) => tr!(
             lang,
-            "内存、交换、处理器或过热问题持续出现或加重时提醒一次，磁盘空间只在严重时提醒；同一问题 10 分钟内不重复，恢复不提醒。",
-            "Alerts once when a memory, swap, processor or heat issue persists or gets worse, and for disk space only when critical. The same issue does not repeat within 10 minutes; recovery is not announced."
+            "内存、交换、处理器、磁盘读写或过热问题持续出现或加重时提醒一次，磁盘空间只在严重时提醒；同一问题 10 分钟内不重复，恢复不提醒。",
+            "Alerts once when a memory, swap, processor, disk activity or heat issue persists or gets worse, and for disk space only when critical. The same issue does not repeat within 10 minutes; recovery is not announced."
         ),
     };
     blocks.push(Block::Note(note.into()));

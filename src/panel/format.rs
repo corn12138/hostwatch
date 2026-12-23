@@ -106,6 +106,11 @@ pub fn rate(bytes_per_second: f64) -> String {
     format!("{:.1} MiB/s", bytes_per_second / MIB)
 }
 
+/// Decimal, as Activity Monitor's Disk tab counts.
+pub(crate) fn disk_rate(bytes_per_second: f64) -> String {
+    format!("{:.1} MB/s", bytes_per_second / 1e6)
+}
+
 pub(crate) fn pressure_label(lang: Lang, pressure: Pressure) -> &'static str {
     match pressure {
         Pressure::Normal => tr!(lang, "正常", "Normal"),
@@ -130,6 +135,7 @@ pub(crate) fn rule_name(lang: Lang, id: &str) -> &'static str {
         "cpu_saturation" => tr!(lang, "处理器使用率", "Processor usage"),
         "runaway_process" => tr!(lang, "单个进程持续占满", "One process stays busy"),
         "disk_space" => tr!(lang, "磁盘空间", "Disk space"),
+        "heavy_disk" => tr!(lang, "磁盘读写", "Disk activity"),
         "thermal_state" => tr!(lang, "散热", "Cooling"),
         _ => tr!(lang, "检查项", "Check"),
     }

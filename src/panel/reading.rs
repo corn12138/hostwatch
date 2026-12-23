@@ -99,6 +99,15 @@ pub(crate) fn reading(
                 .join(tr!(lang, "；", "; ")),
             None => fallback(),
         },
+        "heavy_disk" => match monitor.trail().heavy_disk() {
+            trail::HeavyDiskCheck::Found(_, found) => found
+                .iter()
+                .take(2)
+                .map(|used| heavy_disk_line(lang, used))
+                .collect::<Vec<_>>()
+                .join(tr!(lang, "；", "; ")),
+            _ => fallback(),
+        },
         "thermal_state" => {
             let level = match (lang, critical) {
                 (Lang::Zh, true) => "系统散热等级严重",
@@ -142,6 +151,28 @@ pub(crate) fn runaway_line(lang: Lang, runaway: &trail::Runaway) -> String {
     }
 }
 
+fn heavy_disk_line(lang: Lang, used: &trail::DiskUse) -> String {
+    let name = display_name(lang, &used.name);
+    let traffic = disk_traffic(lang, used.disk);
+    match (used.background, lang) {
+        (true, Lang::Zh) => format!("后台进程 {name} 5 分钟平均{traffic}"),
+        (false, Lang::Zh) => format!("{name} 5 分钟平均{traffic}（不在前台）"),
+        (true, Lang::En) => format!("background process {name} averaged {traffic} for 5 minutes"),
+        (false, Lang::En) => {
+            format!("{name} averaged {traffic} for 5 minutes while not in front")
+        }
+    }
+}
+
+pub(crate) fn disk_traffic(lang: Lang, disk: DiskRate) -> String {
+    let (read, written) = (disk_rate(disk.read), disk_rate(disk.written));
+    tr!(
+        lang,
+        format!("写入 {written}、读取 {read}"),
+        format!("{written} written, {read} read")
+    )
+}
+
 pub(crate) fn issue_title(lang: Lang, issue: &Issue) -> &'static str {
     let has = |id| issue.rules.iter().any(|r| r.id == id);
     let critical = issue.severity >= Severity::Critical;
@@ -170,6 +201,11 @@ pub(crate) fn issue_title(lang: Lang, issue: &Issue) -> &'static str {
             (Lang::En, true) => "Disk space is critically low",
             (Lang::En, false) => "Disk space is low",
         },
+        Group::DiskActivity => tr!(
+            lang,
+            "有程序一直在大量读写磁盘",
+            "Something keeps the disk busy"
+        ),
         Group::Thermal => match (lang, critical) {
             (Lang::Zh, true) => "电脑过热，性能已被大幅限制",
             (Lang::Zh, false) => "电脑有点热，可能已降速",
@@ -212,6 +248,11 @@ pub(crate) fn issue_reason(lang: Lang, issue: &Issue) -> &'static str {
             "启动磁盘可用空间很少，系统更新、保存文件和交换都可能受影响。",
             "The startup disk is almost full, which can affect system updates, saving files and swap."
         ),
+        Group::DiskActivity => tr!(
+            lang,
+            "有一个应用或后台进程已持续约 5 分钟大量读写磁盘，打开文件、启动应用可能因此变慢。复制大文件、下载、备份或编译期间这是正常的；如果你没有在做这些，它可能卡住了，或在反复写日志。",
+            "One app or background process has been reading and writing heavily for about 5 minutes, which can make opening files and apps slow. That is normal while copying large files, downloading, backing up or compiling; if you are doing none of these, it may be stuck or writing logs over and over."
+        ),
         Group::Thermal => tr!(
             lang,
             "macOS 报告散热压力，正在降低处理器速度来保护硬件，所以电脑会变慢。通常由持续高负载、通风不好或环境太热引起。",
@@ -252,6 +293,16 @@ pub(crate) fn issue_steps(lang: Lang, group: Group) -> [&'static str; 3] {
             "Delete or move large files you do not need, after checking they are backed up. Never delete system folders or swap files.",
             "Empty the Trash afterwards; only then is the space actually freed.",
         ],
+        (Group::DiskActivity, Lang::Zh) => [
+            "如果正在复制、下载、备份或编译，等它完成即可，中途退出可能丢失进度。",
+            "在活动监视器的“磁盘”页找到上面提到的进程，看它的“写入字节”或“读取字节”是否还在快速增加（这是启动以来的累计值，数字大不等于现在忙）。",
+            "不需要它时，用它自己的“退出”命令正常退出；如果之后仍反复出现，查看它有没有更新。",
+        ],
+        (Group::DiskActivity, Lang::En) => [
+            "If something is copying, downloading, backing up or compiling, let it finish; quitting midway can lose progress.",
+            "In Activity Monitor's Disk tab, find the process named above and see whether its Bytes Written or Bytes Read keeps climbing (these are totals since it started, so a large number does not mean busy now).",
+            "If you do not need it, quit it with its own Quit command; if it keeps coming back, check it for updates.",
+        ],
         (Group::Thermal, Lang::Zh) => [
             "让电脑底部和出风口保持通风，不要放在被褥或软垫上。",
             "退出暂时不用的高负载应用，可以用“一键优化”或活动监视器的“CPU”页。",
@@ -286,6 +337,11 @@ pub(crate) fn rule_rule(lang: Lang, id: &str) -> &'static str {
             lang,
             "某个应用或后台进程 5 分钟平均 ≥ 100%（满一个核心）且期间不在前台，连续 2 次记录提示",
             "An app or background process averages ≥ 100% (a full core) over 5 minutes while not in front, at 2 records in a row"
+        ),
+        "heavy_disk" => tr!(
+            lang,
+            "某个应用或后台进程 5 分钟平均读写合计 ≥ 50 MB/s 且期间不在前台，连续 2 次记录提示",
+            "An app or background process averages ≥ 50 MB/s of reads and writes over 5 minutes while not in front, at 2 records in a row"
         ),
         "thermal_state" => tr!(
             lang,
@@ -404,8 +460,8 @@ pub(crate) fn recovery_done(issue: &Issue) -> u32 {
     }
 }
 
-/// What the per-app trail shows for the minutes before an issue began; `None` for disk space,
-/// which has no app to name, or when the start is unknown.
+/// What the per-app trail shows for the minutes before an issue began; `None` for the disk
+/// issues, where nothing was rising or the evidence already names who, or when the start is unknown.
 pub(crate) fn lead(view: &View, issue: &Issue) -> Option<Lead> {
     let focus = Focus::for_group(issue.group)?;
     Some(view.monitor.trail().lead(focus, issue.since?))
@@ -533,8 +589,8 @@ pub(crate) fn lead_blocks(view: &View, issue: &Issue, blocks: &mut Vec<Block>) {
     blocks.push(Block::Note(
         tr!(
             lang,
-            "只在内存中保留，不写入磁盘；后台进程只在处理器 ≥ 5% 或内存 ≥ 512 MiB 时记录，读不到的系统进程不在其中。上升不等于就是原因，可结合“一键优化”的当前占用判断。",
-            "Kept in memory only, never written to disk; background processes are noted only above 5% CPU or 512 MiB, and system processes Hostwatch cannot read are missing. Rising is not proof of cause; compare with the current use shown by Optimize."
+            "只在内存中保留，不写入磁盘；后台进程只在处理器 ≥ 5%、内存 ≥ 512 MiB 或磁盘读写 ≥ 1 MB/s 时记录，读不到的系统进程不在其中。上升不等于就是原因，可结合“一键优化”的当前占用判断。",
+            "Kept in memory only, never written to disk; background processes are noted only from 5% CPU, 512 MiB or 1 MB/s of disk traffic, and system processes Hostwatch cannot read are missing. Rising is not proof of cause; compare with the current use shown by Optimize."
         )
         .into(),
     ));

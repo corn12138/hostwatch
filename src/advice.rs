@@ -207,7 +207,7 @@ pub fn evaluate(snapshot: &Snapshot) -> Vec<Advice> {
             id: "no_observed_pressure",
             severity: Severity::Info,
             evidence,
-            action: "若仍卡顿，在卡顿发生时再次采样或运行 watch 观察持续情况；当前工具尚未测量磁盘 I/O 或单个应用无响应，无需为了降低内存数字而清缓存。",
+            action: "若仍卡顿，在卡顿发生时再次采样或运行 watch 观察持续情况；命令行采样不含磁盘读写（菜单栏应用的“磁盘空间”页会列出谁在读写），也不判断单个应用无响应；无需为了降低内存数字而清缓存。",
         });
     }
     advice
