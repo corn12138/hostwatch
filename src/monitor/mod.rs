@@ -22,11 +22,15 @@ use crate::space::Space;
 use crate::update::Updater;
 pub use integrations::{Integrations, LoginItem, NoticeAccess};
 pub use issues::{ActiveRule, Current, Group, Issue, Recovery};
-use trail::{Point, RunawayCheck, Trail};
+use trail::{HeavyDiskCheck, Point, RunawayCheck, Trail};
 
 /// One app or background process keeping at least a core busy; judged from the trail.
 pub const RUNAWAY_RULE: &str = "runaway_process";
 const RUNAWAY_ACTION: &str = "打开活动监视器 → CPU，按「% CPU」排序确认是哪个进程；正在导出、编译或备份时属于正常，否则用它自己的退出命令退出，或重新启动该应用。";
+
+/// One app or background process reading and writing heavily; judged from the trail.
+pub const HEAVY_DISK_RULE: &str = "heavy_disk";
+const HEAVY_DISK_ACTION: &str = "打开活动监视器 → 磁盘，找到上面的进程，看它的「写入字节」或「读取字节」是否还在快速增加（启动以来的累计值）；正在复制、下载、备份或编译时属于正常，等它完成即可。";
 
 pub const INTERVAL_PRESETS: [u64; 5] = [5, 10, 30, 60, 300];
 pub const INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 5..=3600;
@@ -150,6 +154,8 @@ pub struct Monitor {
     trail: Trail,
     /// The runaway rule's newest reading, judged from the trail rather than from a sample.
     runaway: Option<Finding>,
+    /// The heavy-disk rule's newest reading, also from the trail.
+    heavy_disk: Option<Finding>,
     space: Space,
     /// Newest read of what keeps the Mac awake, and when.
     awake: Option<(u64, Result<Vec<SleepBlocker>, String>)>,
@@ -180,6 +186,7 @@ impl Monitor {
             integrations: Integrations::default(),
             trail: Trail::default(),
             runaway: None,
+            heavy_disk: None,
             awake: None,
             update: Updater::new(env!("CARGO_PKG_VERSION"), true, None),
             cleanup: Cleanup::new(std::env::var_os("HOME").map_or_else(|| "/".into(), Into::into)),
@@ -252,34 +259,77 @@ impl Monitor {
         &mut self.trail
     }
 
-    /// Adds per-app use and judges the runaway rule from it. The rule goes through the Engine
-    /// like the sample rules, so it needs two abnormal points to raise and two clear to recover;
-    /// while there are too few points it is not judged at all, so it never reads as unknown.
+    /// Adds per-app use and judges the runaway and heavy-disk rules from it. They go through the
+    /// Engine like the sample rules, so each needs two abnormal points to raise and two clear to
+    /// recover; while there are too few points neither is judged at all, so it never reads as
+    /// unknown.
     pub fn record_trail(&mut self, point: Point) {
         let at = point.at;
         self.trail.push(point);
-        let observation = match self.trail.runaway() {
-            RunawayCheck::NotEnough => return,
-            RunawayCheck::Clear => Observation::Clear,
+        let runaway = match self.trail.runaway() {
+            RunawayCheck::NotEnough => None,
+            RunawayCheck::Clear => Some(Observation::Clear),
             RunawayCheck::Found(found) => {
                 let top = &found[0];
-                Observation::Abnormal(
+                Some(Observation::Abnormal(
                     Severity::Warning,
                     format!("{} 5 分钟平均占用 {:.0}% 处理器", top.name, top.percent),
-                )
+                ))
             }
         };
-        let finding = Finding {
-            id: RUNAWAY_RULE,
-            observation,
-            action: RUNAWAY_ACTION,
+        if let Some(observation) = runaway {
+            self.runaway = Some(self.judge(at, RUNAWAY_RULE, RUNAWAY_ACTION, observation));
+        }
+        let heavy_disk = match self.trail.heavy_disk() {
+            HeavyDiskCheck::NotEnough => None,
+            HeavyDiskCheck::Clear => Some(Observation::Clear),
+            HeavyDiskCheck::Found(severity, found) => {
+                let top = &found[0];
+                Some(Observation::Abnormal(
+                    severity,
+                    format!(
+                        "{} 5 分钟平均读写 {:.0} MB/s",
+                        top.name,
+                        top.disk.total() / 1e6
+                    ),
+                ))
+            }
         };
+        if let Some(observation) = heavy_disk {
+            self.heavy_disk = Some(self.judge(at, HEAVY_DISK_RULE, HEAVY_DISK_ACTION, observation));
+        }
+    }
+
+    /// Passes one trail-based reading through the Engine and notes the group it raised or cleared.
+    fn judge(
+        &mut self,
+        at: u64,
+        id: &'static str,
+        action: &'static str,
+        observation: Observation,
+    ) -> Finding {
+        let finding = Finding {
+            id,
+            observation,
+            action,
+        };
+        let before = self.active_groups();
         for event in self.engine.observe(at, std::slice::from_ref(&finding)) {
-            if event.kind != EventKind::Recovered && !self.raised.contains(&Group::Cpu) {
-                self.raised.push(Group::Cpu);
+            let Some(group) = Group::of_rule(event.id) else {
+                continue;
+            };
+            if event.kind != EventKind::Recovered && !self.raised.contains(&group) {
+                self.raised.push(group);
             }
         }
-        self.runaway = Some(finding);
+        let after = self.active_groups();
+        let cleared = before.into_iter().filter(|g| !after.contains(g));
+        let (_, groups) = self.recovered.get_or_insert_with(|| (at, Vec::new()));
+        groups.extend(cleared);
+        if groups.is_empty() {
+            self.recovered = None;
+        }
+        finding
     }
 
     pub fn awake(&self) -> Option<&(u64, Result<Vec<SleepBlocker>, String>)> {

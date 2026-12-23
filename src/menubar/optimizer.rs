@@ -93,6 +93,8 @@ fn samples(table: &platform::ProcTable) -> Vec<optimize::ProcSample> {
             name: p.name.clone(),
             footprint: p.footprint,
             cpu_ns: p.cpu_ns,
+            disk_read: p.disk_read,
+            disk_written: p.disk_written,
         })
         .collect()
 }
@@ -140,7 +142,9 @@ impl Controller {
             ),
             None => (current.as_slice(), 1),
         };
-        let measured = previous.is_some();
+        let measured = previous
+            .as_ref()
+            .is_some_and(|(at, _)| taken.duration_since(*at) >= trail::MEASURABLE);
         let own = std::process::id();
         let mut uses: Vec<trail::AppUse> = optimize::per_app(&apps, before, &current, elapsed, own)
             .into_iter()
@@ -149,6 +153,7 @@ impl Controller {
                 name: c.name,
                 footprint: c.footprint_bytes,
                 cpu_percent: measured.then_some(c.cpu_percent),
+                disk: measured.then_some(c.disk),
                 background: false,
                 active: c.active,
             })
@@ -159,6 +164,7 @@ impl Controller {
                 .filter(|b| {
                     b.cpu_percent >= trail::BACKGROUND_CPU
                         || b.footprint_bytes >= trail::BACKGROUND_MEMORY
+                        || b.disk.total() >= trail::BACKGROUND_DISK
                 })
                 .map(|b| trail::AppUse {
                     // Kept apart from an app of the same name.
@@ -166,6 +172,7 @@ impl Controller {
                     name: b.name,
                     footprint: b.footprint_bytes,
                     cpu_percent: measured.then_some(b.cpu_percent),
+                    disk: measured.then_some(b.disk),
                     background: true,
                     active: false,
                 }),

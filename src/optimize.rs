@@ -39,12 +39,13 @@ pub enum Focus {
 }
 
 impl Focus {
-    /// The resource whose biggest users are offered for an issue; disk space has no safe quit.
+    /// The resource whose biggest users are offered for an issue; neither disk issue offers a quit:
+    /// space is not freed by it, and stopping a copy or backup midway can lose work.
     pub fn for_group(group: Group) -> Option<Self> {
         match group {
             Group::Memory => Some(Focus::Memory),
             Group::Cpu | Group::Thermal => Some(Focus::Cpu),
-            Group::Disk => None,
+            Group::Disk | Group::DiskActivity => None,
         }
     }
 }
@@ -66,6 +67,56 @@ pub struct ProcSample {
     pub name: String,
     pub footprint: u64,
     pub cpu_ns: u64,
+    pub disk_read: u64,
+    pub disk_written: u64,
+}
+
+/// Disk traffic over a window, bytes per second.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DiskRate {
+    pub read: f64,
+    pub written: f64,
+}
+
+impl DiskRate {
+    pub fn total(self) -> f64 {
+        self.read + self.written
+    }
+}
+
+/// What a group of processes used between two moments.
+#[derive(Default)]
+struct Used {
+    footprint: u64,
+    cpu_ns: u64,
+    disk_read: u64,
+    disk_written: u64,
+    processes: usize,
+}
+
+impl Used {
+    /// A process without a baseline adds memory only.
+    fn add(&mut self, before: Option<&ProcSample>, after: &ProcSample) {
+        self.footprint += after.footprint;
+        self.processes += 1;
+        if let Some(before) = before {
+            self.cpu_ns += after.cpu_ns.saturating_sub(before.cpu_ns);
+            self.disk_read += after.disk_read.saturating_sub(before.disk_read);
+            self.disk_written += after.disk_written.saturating_sub(before.disk_written);
+        }
+    }
+
+    fn cpu_percent(&self, elapsed_ns: u64) -> f64 {
+        self.cpu_ns as f64 / elapsed_ns.max(1) as f64 * 100.0
+    }
+
+    fn disk(&self, elapsed_ns: u64) -> DiskRate {
+        let seconds = elapsed_ns.max(1) as f64 / 1e9;
+        DiskRate {
+            read: self.disk_read as f64 / seconds,
+            written: self.disk_written as f64 / seconds,
+        }
+    }
 }
 
 /// Processes that belong to no open app (daemons, agents, command-line tools), summed by name.
@@ -75,6 +126,7 @@ pub struct Background {
     pub footprint_bytes: u64,
     /// Percent of one core over the window.
     pub cpu_percent: f64,
+    pub disk: DiskRate,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +138,7 @@ pub struct Candidate {
     pub footprint_bytes: u64,
     /// Percent of one core over the measurement window, as Activity Monitor counts it.
     pub cpu_percent: f64,
+    pub disk: DiskRate,
     pub processes: usize,
     /// The app in front, probably in use: shown but never preselected.
     pub active: bool,
@@ -112,7 +165,7 @@ pub fn plan(
 }
 
 /// Every offered open app with its own and its helpers' memory, and CPU over the window.
-/// Processes without a baseline in `before` contribute no CPU.
+/// Processes without a baseline in `before` contribute no CPU or disk traffic.
 pub fn per_app(
     apps: &[RunningApp],
     before: &[ProcSample],
@@ -131,33 +184,30 @@ pub fn per_app(
         .map(|app| (app.pid, app))
         .collect();
     let parent: HashMap<u32, u32> = after.iter().map(|p| (p.pid, p.ppid)).collect();
-    let earlier: HashMap<u32, u64> = before.iter().map(|p| (p.pid, p.cpu_ns)).collect();
+    let earlier: HashMap<u32, &ProcSample> = before.iter().map(|p| (p.pid, p)).collect();
     let owner = |pid| owner(&parent, |pid| offered.contains_key(&pid), pid);
-    let mut totals: HashMap<u32, (u64, u64, usize)> = HashMap::new();
+    let mut totals: HashMap<u32, Used> = HashMap::new();
     for process in after {
         let Some(app) = owner(process.pid) else {
             continue;
         };
-        let cpu = earlier
-            .get(&process.pid)
-            .map_or(0, |&start| process.cpu_ns.saturating_sub(start));
-        let entry = totals.entry(app).or_default();
-        entry.0 += process.footprint;
-        entry.1 += cpu;
-        entry.2 += 1;
+        totals
+            .entry(app)
+            .or_default()
+            .add(earlier.get(&process.pid).copied(), process);
     }
-    let elapsed = elapsed_ns.max(1) as f64;
     totals
         .into_iter()
-        .map(|(pid, (footprint, cpu, processes))| {
+        .map(|(pid, used)| {
             let app = offered[&pid];
             Candidate {
                 pid,
                 name: app.name.clone(),
                 bundle_id: app.bundle_id.clone(),
-                footprint_bytes: footprint,
-                cpu_percent: cpu as f64 / elapsed * 100.0,
-                processes,
+                footprint_bytes: used.footprint,
+                cpu_percent: used.cpu_percent(elapsed_ns),
+                disk: used.disk(elapsed_ns),
+                processes: used.processes,
                 active: app.active,
                 selected: false,
             }
@@ -181,7 +231,7 @@ fn owner(parent: &HashMap<u32, u32>, is_app: impl Fn(u32) -> bool, mut pid: u32)
 }
 
 /// Every readable process that no regular app started (any regular app, protected ones
-/// included), summed by process name, with CPU over the window. Hostwatch itself is left out.
+/// included), summed by process name, with CPU and disk traffic over the window. Hostwatch itself is left out.
 pub fn background(
     apps: &[RunningApp],
     before: &[ProcSample],
@@ -191,8 +241,8 @@ pub fn background(
 ) -> Vec<Background> {
     let regular: HashMap<u32, ()> = apps.iter().map(|a| (a.pid, ())).collect();
     let parent: HashMap<u32, u32> = after.iter().map(|p| (p.pid, p.ppid)).collect();
-    let earlier: HashMap<u32, u64> = before.iter().map(|p| (p.pid, p.cpu_ns)).collect();
-    let mut totals: HashMap<&str, (u64, u64)> = HashMap::new();
+    let earlier: HashMap<u32, &ProcSample> = before.iter().map(|p| (p.pid, p)).collect();
+    let mut totals: HashMap<&str, Used> = HashMap::new();
     for process in after {
         if process.pid == own_pid
             || process.name.is_empty()
@@ -205,20 +255,18 @@ pub fn background(
         {
             continue;
         }
-        let cpu = earlier
-            .get(&process.pid)
-            .map_or(0, |&start| process.cpu_ns.saturating_sub(start));
-        let entry = totals.entry(&process.name).or_default();
-        entry.0 += process.footprint;
-        entry.1 += cpu;
+        totals
+            .entry(&process.name)
+            .or_default()
+            .add(earlier.get(&process.pid).copied(), process);
     }
-    let elapsed = elapsed_ns.max(1) as f64;
     totals
         .into_iter()
-        .map(|(name, (footprint, cpu))| Background {
+        .map(|(name, used)| Background {
             name: name.to_string(),
-            footprint_bytes: footprint,
-            cpu_percent: cpu as f64 / elapsed * 100.0,
+            footprint_bytes: used.footprint,
+            cpu_percent: used.cpu_percent(elapsed_ns),
+            disk: used.disk(elapsed_ns),
         })
         .collect()
 }
@@ -408,6 +456,8 @@ mod tests {
             name: format!("p{pid}"),
             footprint,
             cpu_ns,
+            disk_read: 0,
+            disk_written: 0,
         }
     }
 
@@ -491,6 +541,36 @@ mod tests {
     }
 
     #[test]
+    fn disk_traffic_is_a_rate_over_the_window_including_helpers() {
+        let io = |pid, ppid, read, written| ProcSample {
+            disk_read: read,
+            disk_written: written,
+            ..proc(pid, ppid, 0, 0)
+        };
+        let apps = [app(100, "Sync", "com.example.sync", false)];
+        let before = [
+            io(100, 1, 10 * MIB, 5 * MIB),
+            io(101, 100, 0, 0),
+            io(300, 1, 7, 7),
+        ];
+        let after = [
+            io(100, 1, 30 * MIB, 5 * MIB),
+            io(101, 100, 0, 40 * MIB),
+            // No baseline: its lifetime total is not this window's traffic.
+            io(102, 100, GIB, GIB),
+            // A reused pid whose counter went backwards adds nothing.
+            io(300, 1, 0, 7 + 2 * MIB),
+        ];
+        let used = per_app(&apps, &before, &after, 2 * SECOND, 0);
+        assert_eq!(used[0].disk.read, 10.0 * MIB as f64);
+        assert_eq!(used[0].disk.written, 20.0 * MIB as f64);
+        assert_eq!(used[0].disk.total(), 30.0 * MIB as f64);
+        let rest = background(&apps, &before, &after, 2 * SECOND, 0);
+        assert_eq!(rest[0].disk.read, 0.0);
+        assert_eq!(rest[0].disk.written, MIB as f64);
+    }
+
+    #[test]
     fn at_most_three_are_preselected() {
         let apps: Vec<RunningApp> = (1..=7)
             .map(|i| {
@@ -525,6 +605,7 @@ mod tests {
             bundle_id: None,
             footprint_bytes: GIB,
             cpu_percent: 0.0,
+            disk: DiskRate::default(),
             processes: 1,
             active: false,
             selected,
@@ -587,6 +668,8 @@ fn real_background() {
                 name: p.name.clone(),
                 footprint: p.footprint,
                 cpu_ns: p.cpu_ns,
+                disk_read: p.disk_read,
+                disk_written: p.disk_written,
             })
             .collect()
     };

@@ -1,14 +1,15 @@
-//! A short in-memory record of how much memory and processor each open app (and each busy
-//! background process) used, so an issue can say which one was rising before it started, and a
-//! single process that keeps a core busy can be caught even when the whole Mac is not.
+//! A short in-memory record of how much memory, processor and disk traffic each open app (and
+//! each busy background process) used, so an issue can say which one was rising before it started, and a
+//! single process that keeps a core or the disk busy can be caught even when the whole Mac is not.
 //! Nothing is written to disk.
 //!
 //! The menu-bar app adds a point at most every `EVERY` seconds; `CAPACITY` keeps about ten minutes.
-//! Each point's processor figure covers the time since the previous point.
+//! Each point's processor and disk figures cover the time since the previous point.
 
 use std::collections::VecDeque;
 
-use crate::optimize::Focus;
+use crate::model::Severity;
+use crate::optimize::{DiskRate, Focus};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -24,12 +25,21 @@ const NAMED: usize = 2;
 /// Background processes are kept in a point only above one of these, to keep points small.
 pub const BACKGROUND_CPU: f64 = 5.0;
 pub const BACKGROUND_MEMORY: u64 = 512 * MIB;
-/// A runaway averages at least one full core over `LOOKBACK`...
+/// Bytes per second.
+pub const BACKGROUND_DISK: f64 = 1e6;
+/// A runaway averages at least one full core over `LOOKBACK`.
 pub const RUNAWAY_CPU: f64 = 100.0;
-/// ...in measured points spanning at least this long, so slower sampling still qualifies...
+/// Average read + write traffic worth raising, bytes per second.
+const HEAVY_DISK: f64 = 50e6;
+/// Both are judged from measured points spanning at least this long, so slower sampling still qualifies...
 pub const RUNAWAY_SPAN: u64 = 210;
-/// ...and at least this many of them.
+/// ...and from at least this many of them.
 const RUNAWAY_POINTS: usize = 3;
+/// Seconds of measured use that are enough whatever the number of points.
+const COVERED: u64 = LOOKBACK - EVERY;
+/// Awake time a point must cover. After a wake the clock says a point is due although only
+/// moments were measured, and a rate over moments would weigh as much as one over `EVERY`.
+pub const MEASURABLE: std::time::Duration = std::time::Duration::from_secs(EVERY / 2);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppUse {
@@ -39,6 +49,8 @@ pub struct AppUse {
     pub footprint: u64,
     /// `None` on the first point, which has nothing to measure from.
     pub cpu_percent: Option<f64>,
+    /// `None` on the first point, likewise.
+    pub disk: Option<DiskRate>,
     /// A process no open app started (a daemon, agent or command-line tool).
     pub background: bool,
     /// The app in front, probably in use on purpose.
@@ -61,10 +73,40 @@ pub enum RunawayCheck {
     Found(Vec<Runaway>),
 }
 
+/// One app's or background process's average disk traffic.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiskUse {
+    pub name: String,
+    pub disk: DiskRate,
+    pub background: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum HeavyDiskCheck {
+    /// Too few measured points in the window to judge.
+    NotEnough,
+    Clear,
+    /// The most serious severity, and everything heavy, most traffic first.
+    Found(Severity, Vec<DiskUse>),
+}
+
+/// How serious an average over `LOOKBACK` is; `None` when it is ordinary. Reads count as much as
+/// writes, since either keeps the disk busy. Never critical: that would alert on the first
+/// reading, and most heavy traffic is a copy or backup that ends by itself.
+fn disk_severity(disk: DiskRate) -> Option<Severity> {
+    (disk.total() >= HEAVY_DISK).then_some(Severity::Warning)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Point {
     pub at: u64,
     pub apps: Vec<AppUse>,
+}
+
+impl Point {
+    fn measured(&self) -> bool {
+        self.apps.iter().any(|a| a.cpu_percent.is_some())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,46 +166,53 @@ impl Trail {
         }
     }
 
+    /// Points of the last `LOOKBACK` seconds that measured anything, and how many seconds of use
+    /// they cover: each measures from the point before it.
+    fn window(&self) -> (Vec<&Point>, u64) {
+        let floor = self
+            .points
+            .back()
+            .map_or(0, |newest| newest.at.saturating_sub(LOOKBACK));
+        let mut covered = 0;
+        let mut before = None;
+        let mut window = Vec::new();
+        for point in &self.points {
+            let since = before.replace(point.at).unwrap_or(point.at);
+            if point.at > floor && point.measured() {
+                covered += point.at - since;
+                window.push(point);
+            }
+        }
+        (window, covered)
+    }
+
+    /// `window`, when it is long enough to call something sustained: enough points spread over
+    /// it, or fewer long ones that cover it, as at the 5-minute sampling interval.
+    fn sustained(&self) -> Option<Vec<&Point>> {
+        let (window, covered) = self.window();
+        let spread = window
+            .first()
+            .zip(self.points.back())
+            .is_some_and(|(first, newest)| newest.at.saturating_sub(first.at) >= RUNAWAY_SPAN);
+        (window.len() >= RUNAWAY_POINTS && spread || covered >= COVERED).then_some(window)
+    }
+
     /// Whether any app or background process averaged `RUNAWAY_CPU` over the last `LOOKBACK`
     /// seconds without being in front at any point of it. Most busy first.
     pub fn runaway(&self) -> RunawayCheck {
-        let Some(newest) = self.points.back() else {
+        let Some(window) = self.sustained() else {
             return RunawayCheck::NotEnough;
         };
-        let floor = newest.at.saturating_sub(LOOKBACK);
-        let window: Vec<&Point> = self
-            .points
-            .iter()
-            .filter(|p| p.at > floor && p.apps.iter().any(|a| a.cpu_percent.is_some()))
-            .collect();
-        let covered = window
-            .first()
-            .is_some_and(|first| newest.at.saturating_sub(first.at) >= RUNAWAY_SPAN);
-        if window.len() < RUNAWAY_POINTS || !covered {
-            return RunawayCheck::NotEnough;
-        }
-        let mut keys: Vec<(&str, &str, bool)> = Vec::new();
-        for app in window.iter().flat_map(|p| &p.apps) {
-            if !keys.iter().any(|(k, ..)| *k == app.key) {
-                keys.push((&app.key, &app.name, app.background));
-            }
-        }
-        let mut found: Vec<Runaway> = keys
+        let mut found: Vec<Runaway> = by_app(&window)
             .into_iter()
-            .filter_map(|(key, name, background)| {
-                let uses: Vec<&AppUse> = window
-                    .iter()
-                    .flat_map(|p| p.apps.iter().filter(|a| a.key == key))
-                    .collect();
-                if uses.iter().any(|a| a.active) {
-                    return None;
-                }
+            .filter(|uses| !uses.iter().any(|a| a.active))
+            .filter_map(|uses| {
                 let percent =
                     uses.iter().filter_map(|a| a.cpu_percent).sum::<f64>() / window.len() as f64;
                 (percent >= RUNAWAY_CPU).then(|| Runaway {
-                    name: name.to_string(),
+                    name: uses[0].name.clone(),
                     percent,
-                    background,
+                    background: uses[0].background,
                 })
             })
             .collect();
@@ -172,6 +221,36 @@ impl Trail {
         }
         found.sort_by(|a, b| b.percent.total_cmp(&a.percent));
         RunawayCheck::Found(found)
+    }
+
+    /// Whether any app or background process averaged heavy disk traffic over the last
+    /// `LOOKBACK` seconds without being in front at any point of it.
+    pub fn heavy_disk(&self) -> HeavyDiskCheck {
+        let Some(window) = self.sustained() else {
+            return HeavyDiskCheck::NotEnough;
+        };
+        let away = by_app(&window)
+            .into_iter()
+            .filter(|uses| !uses.iter().any(|a| a.active));
+        let found: Vec<(Severity, DiskUse)> = most_disk_first(away, window.len())
+            .into_iter()
+            .filter_map(|used| Some((disk_severity(used.disk)?, used)))
+            .collect();
+        match found.iter().map(|(severity, _)| *severity).max() {
+            Some(worst) => {
+                HeavyDiskCheck::Found(worst, found.into_iter().map(|(_, used)| used).collect())
+            }
+            None => HeavyDiskCheck::Clear,
+        }
+    }
+
+    /// Average disk traffic of every recorded app and process, most first, with the seconds the
+    /// average covers and when it ends. `None` before anything was measured.
+    pub fn disk_users(&self) -> Option<(u64, u64, Vec<DiskUse>)> {
+        let (window, covered) = self.window();
+        let end = window.last()?.at;
+        let users = most_disk_first(by_app(&window).into_iter(), window.len());
+        Some((covered, end, users))
     }
 
     #[cfg(test)]
@@ -271,6 +350,39 @@ impl Trail {
     }
 }
 
+/// Each app's or process's records in the window, in order of first appearance.
+fn by_app<'a>(window: &[&'a Point]) -> Vec<Vec<&'a AppUse>> {
+    let mut apps: Vec<Vec<&AppUse>> = Vec::new();
+    for app in window.iter().flat_map(|p| &p.apps) {
+        match apps.iter_mut().find(|uses| uses[0].key == app.key) {
+            Some(uses) => uses.push(app),
+            None => apps.push(vec![app]),
+        }
+    }
+    apps
+}
+
+/// Averages over all `points`: an app missing from one used too little to be recorded then.
+fn most_disk_first<'a>(apps: impl Iterator<Item = Vec<&'a AppUse>>, points: usize) -> Vec<DiskUse> {
+    let mut used: Vec<DiskUse> = apps
+        .map(|uses| {
+            let sum = |part: fn(DiskRate) -> f64| {
+                uses.iter().filter_map(|a| a.disk).map(part).sum::<f64>() / points as f64
+            };
+            DiskUse {
+                name: uses[0].name.clone(),
+                disk: DiskRate {
+                    read: sum(|d| d.read),
+                    written: sum(|d| d.written),
+                },
+                background: uses[0].background,
+            }
+        })
+        .collect();
+    used.sort_by(|a, b| b.disk.total().total_cmp(&a.disk.total()));
+    used
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +394,7 @@ mod tests {
             name: key.to_uppercase(),
             footprint,
             cpu_percent: cpu,
+            disk: None,
             background: false,
             active: false,
         }
@@ -328,6 +441,71 @@ mod tests {
             quiet.push(point(i * EVERY, vec![app("daemon", 0, Some(60.0))]));
         }
         assert_eq!(quiet.runaway(), RunawayCheck::Clear);
+    }
+
+    #[test]
+    fn sustained_disk_traffic_names_who_but_a_burst_does_not() {
+        let io = |key: &str, mb: f64| AppUse {
+            disk: Some(DiskRate {
+                read: mb * 0.25e6,
+                written: mb * 0.75e6,
+            }),
+            ..app(key, 0, Some(1.0))
+        };
+        let mut trail = Trail::default();
+        assert_eq!(trail.heavy_disk(), HeavyDiskCheck::NotEnough);
+        assert_eq!(trail.disk_users(), None);
+        trail.push(point(0, vec![app("sync", 0, None)]));
+        assert_eq!(trail.disk_users(), None, "nothing measured yet");
+        for i in 1..=8u64 {
+            let mut copy = io("copy", 900.0);
+            copy.active = i == 2;
+            let mut apps = vec![io("sync", 80.0), copy];
+            // 240 MB/s for 30 s is 30 MB/s over the window: a burst, not a sustained load.
+            if i == 5 {
+                apps.push(io("burst", 240.0));
+            }
+            trail.push(point(i * EVERY, apps));
+        }
+        match trail.heavy_disk() {
+            HeavyDiskCheck::Found(_, found) => {
+                assert_eq!(found.len(), 1, "{found:?}");
+                assert_eq!(found[0].name, "SYNC");
+                assert!((found[0].disk.read - 20e6).abs() < 1.0);
+                assert!((found[0].disk.written - 60e6).abs() < 1.0);
+            }
+            other => panic!("{other:?}"),
+        }
+        // The page lists everyone, the app in front included.
+        let (covered, end, users) = trail.disk_users().unwrap();
+        assert_eq!((covered, end), (8 * EVERY, 8 * EVERY));
+        let names: Vec<&str> = users.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(names, ["COPY", "SYNC", "BURST"]);
+        let mut quiet = Trail::default();
+        for i in 0..=8u64 {
+            quiet.push(point(i * EVERY, vec![io("sync", 5.0)]));
+        }
+        assert_eq!(quiet.heavy_disk(), HeavyDiskCheck::Clear);
+    }
+
+    #[test]
+    fn five_minute_points_can_raise_and_recover_but_short_ones_do_not_stand_in() {
+        let busy = |cpu| vec![app("daemon", 0, cpu)];
+        // One point at the 5-minute interval is itself a 5-minute average.
+        let mut slow = Trail::default();
+        slow.push(point(0, busy(None)));
+        assert_eq!(slow.runaway(), RunawayCheck::NotEnough);
+        slow.push(point(300, busy(Some(150.0))));
+        assert!(matches!(slow.runaway(), RunawayCheck::Found(_)));
+        slow.push(point(600, busy(Some(1.0))));
+        assert_eq!(slow.runaway(), RunawayCheck::Clear);
+        // Two short points either side of a pause do not cover the window.
+        let mut paused = Trail::default();
+        paused.push(point(0, busy(None)));
+        paused.push(point(30, busy(Some(150.0))));
+        paused.push(point(270, busy(None)));
+        paused.push(point(300, busy(Some(150.0))));
+        assert_eq!(paused.runaway(), RunawayCheck::NotEnough);
     }
 
     fn point(at: u64, apps: Vec<AppUse>) -> Point {

@@ -16,6 +16,7 @@ pub(crate) fn home(view: &View, blocks: &mut Vec<Block>) {
                     Group::Memory => tr!(lang, "内存", "Memory"),
                     Group::Cpu => tr!(lang, "处理器", "Processor"),
                     Group::Disk => tr!(lang, "磁盘空间", "Disk space"),
+                    Group::DiskActivity => tr!(lang, "磁盘读写", "Disk activity"),
                     Group::Thermal => tr!(lang, "散热", "Cooling"),
                 })
                 .collect();

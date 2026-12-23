@@ -29,7 +29,7 @@ impl Notice {
         lines.join("\n")
     }
 
-    /// Which resource to rank open apps by; disk space has no app to name.
+    /// Which resource to rank open apps by; the disk issues have none to quit.
     pub fn focus(&self) -> Option<Focus> {
         Focus::for_group(self.group)
     }
@@ -98,7 +98,9 @@ pub fn notices(monitor: &Monitor, now: u64, ui: Ui) -> Vec<Notice> {
         .filter(|issue| issue.group != Group::Disk || issue.severity >= Severity::Critical)
         .map(|issue| {
             let hint = match issue.group {
-                Group::Disk => tr!(lang, "点按查看处理方法。", "Click to see what to do."),
+                Group::Disk | Group::DiskActivity => {
+                    tr!(lang, "点按查看处理方法。", "Click to see what to do.")
+                }
                 _ => tr!(
                     lang,
                     "点按查看处理方法，或用“一键优化”退出最占资源的应用。",

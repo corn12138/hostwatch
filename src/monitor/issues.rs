@@ -11,18 +11,28 @@ use crate::model::Severity;
 pub enum Group {
     Memory,
     Cpu,
+    /// Too little free space.
     Disk,
+    /// Sustained reading and writing by one app or process.
+    DiskActivity,
     Thermal,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::Memory, Group::Cpu, Group::Disk, Group::Thermal];
+    pub const ALL: [Group; 5] = [
+        Group::Memory,
+        Group::Cpu,
+        Group::Disk,
+        Group::DiskActivity,
+        Group::Thermal,
+    ];
 
     pub fn rules(self) -> &'static [&'static str] {
         match self {
             Group::Memory => &["memory_pressure", "swap_activity"],
             Group::Cpu => &["cpu_saturation", super::RUNAWAY_RULE],
             Group::Disk => &["disk_space"],
+            Group::DiskActivity => &[super::HEAVY_DISK_RULE],
             Group::Thermal => &["thermal_state"],
         }
     }
@@ -38,6 +48,7 @@ impl Group {
             Group::Memory => "memory",
             Group::Cpu => "cpu",
             Group::Disk => "disk",
+            Group::DiskActivity => "disk_activity",
             Group::Thermal => "thermal",
         }
     }
@@ -118,13 +129,13 @@ impl Monitor {
                     .filter_map(|id| {
                         let status = self.engine.status(id)?;
                         status.active?;
-                        // The runaway rule is judged from the trail, not from the sample.
-                        let observed = self.current().map(|l| {
-                            if *id == super::RUNAWAY_RULE {
-                                self.runaway.as_ref().map(|f| &f.observation)
-                            } else {
-                                l.observation(id)
+                        // These two rules are judged from the trail, not from the sample.
+                        let observed = self.current().map(|l| match *id {
+                            super::RUNAWAY_RULE => self.runaway.as_ref().map(|f| &f.observation),
+                            super::HEAVY_DISK_RULE => {
+                                self.heavy_disk.as_ref().map(|f| &f.observation)
                             }
+                            _ => l.observation(id),
                         });
                         let current = match observed {
                             None => Current::NoSample,

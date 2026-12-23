@@ -1,4 +1,4 @@
-//! Per-process memory and CPU time from libproc, the same kernel counters Activity Monitor
+//! Per-process memory, CPU time and disk traffic from libproc, the same kernel counters Activity Monitor
 //! shows. Processes of other users or protected system processes are listed but unreadable.
 
 use std::mem;
@@ -16,6 +16,9 @@ pub struct ProcStat {
     pub footprint: u64,
     /// User + system CPU time since launch, nanoseconds.
     pub cpu_ns: u64,
+    /// Bytes this process read from and wrote to disks since launch.
+    pub disk_read: u64,
+    pub disk_written: u64,
 }
 
 pub struct ProcTable {
@@ -119,6 +122,8 @@ pub fn process_table() -> Result<ProcTable, String> {
             resident: usage.ri_resident_size,
             footprint: usage.ri_phys_footprint,
             cpu_ns: ((usage.ri_user_time + usage.ri_system_time) as f64 * scale) as u64,
+            disk_read: usage.ri_diskio_bytesread,
+            disk_written: usage.ri_diskio_byteswritten,
         });
     }
     Ok(ProcTable {
@@ -159,4 +164,33 @@ pub fn scan_processes(rank: RankBy) -> Result<ProcessScan, String> {
         listed: table.listed,
         unreadable,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn a_real_write_shows_in_this_process_disk_counter() {
+        const BYTES: usize = 8 * 1024 * 1024;
+        let own = || {
+            let table = process_table().unwrap();
+            let own = table.readable.into_iter();
+            own.filter(|p| p.pid == std::process::id())
+                .map(|p| p.disk_written)
+                .next()
+                .unwrap()
+        };
+        let path = std::env::temp_dir().join(format!("hostwatch-disk-{}", std::process::id()));
+        let before = own();
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(&vec![0x5a; BYTES]).unwrap();
+        // Writes are charged when they reach the disk, not when they enter the cache.
+        file.sync_all().unwrap();
+        let after = own();
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
+        assert!(after - before >= BYTES as u64, "{before} -> {after}");
+    }
 }
