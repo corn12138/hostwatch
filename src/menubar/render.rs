@@ -8,11 +8,12 @@ impl Controller {
         if !force && !self.shown() {
             return;
         }
-        let (Some(root), Some(scroll), Some(popover)) = (
-            self.ivars().root.get(),
-            self.ivars().scroll.get(),
-            self.ivars().popover.get(),
-        ) else {
+        let Some(controller::Panel {
+            popover,
+            root,
+            scroll,
+        }) = self.panel()
+        else {
             return;
         };
         self.sync_integrations();
@@ -32,7 +33,7 @@ impl Controller {
                     monitor.health(now),
                 )
             };
-            let focused = self.focused_command(root);
+            let focused = self.focused_command(&root);
             let same_route = self.ivars().rendered.get().map(|r| r.1) == Some(route);
             let offset = scroll.contentView().bounds().origin;
             let kit = Kit::new(mtm, self.ui().lang, self);
@@ -77,7 +78,7 @@ impl Controller {
             let size = NSSize::new(WIDTH, visible + FOOTER);
             root.setFrameSize(size);
             popover.setContentSize(size);
-            self.restore_focus(root, focused);
+            self.restore_focus(&root, focused);
             self.ivars().rendered.set(Some((health, route)));
         });
     }
