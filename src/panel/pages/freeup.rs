@@ -9,6 +9,14 @@ fn rule_text(lang: Lang, id: &str) -> (&'static str, &'static str) {
             tr!(lang, "应用缓存", "App cache"),
             tr!(lang, "应用会按需重新生成", "The app rebuilds it as needed"),
         ),
+        "web_caches" => (
+            tr!(lang, "应用内的网页缓存", "Web caches inside the app"),
+            tr!(
+                lang,
+                "网页内容与编译后的代码，应用会重新生成；不影响登录与设置",
+                "Page content and compiled code the app rebuilds; sign-ins and settings stay"
+            ),
+        ),
         "xcode_derived" => (
             tr!(
                 lang,
@@ -70,6 +78,15 @@ fn rule_text(lang: Lang, id: &str) -> (&'static str, &'static str) {
             ),
         ),
         _ => (tr!(lang, "其他", "Other"), ""),
+    }
+}
+
+fn item_title(lang: Lang, item: &cleanup::Item) -> String {
+    let (kind, _) = rule_text(lang, item.rule);
+    if item.name.is_empty() {
+        kind.to_string()
+    } else {
+        format!("{} · {kind}", item.name)
     }
 }
 
@@ -157,8 +174,8 @@ fn disk_section(view: &View, blocks: &mut Vec<Block>) {
             blocks.push(Block::Text(
                 tr!(
                     lang,
-                    "扫描应用缓存、日志和开发工具的缓存等会自动重新生成的内容（只读，最多 20 秒）。勾选后移到废纸篓，随时可以放回。",
-                    "Scans app caches, logs and developer tool caches, which are rebuilt automatically (read-only, at most 20 seconds). What you tick goes to the Trash, where you can put it back."
+                    "扫描应用运行中产生的缓存、日志和开发工具缓存等会自动重新生成的内容（只读，最多 20 秒）。勾选并确认后才移到废纸篓，随时可以放回。",
+                    "Scans what apps leave behind as they run: caches, logs and developer tool caches, all rebuilt automatically (read-only, at most 20 seconds). What you tick goes to the Trash once you confirm, and you can put it back."
                 )
                 .into(),
             ));
@@ -175,7 +192,44 @@ fn disk_section(view: &View, blocks: &mut Vec<Block>) {
                 Command::CancelCleanup,
             )]));
         }
-        Phase::Ready { at, items } => {
+        Phase::Ready {
+            items,
+            confirming: true,
+            ..
+        } => {
+            let chosen: Vec<_> = items.iter().filter(|i| i.selected).collect();
+            let total: u64 = chosen.iter().map(|i| i.bytes).sum();
+            let mut body: Vec<String> = chosen
+                .iter()
+                .map(|item| format!("{} · {}", item_title(lang, item), gb(item.bytes)))
+                .collect();
+            body.push(
+                tr!(
+                    lang,
+                    "移动前会再检查一次，这期间打开的应用会跳过。可以从废纸篓放回。",
+                    "Hostwatch checks again first and skips anything opened in the meantime. You can put items back from the Trash."
+                )
+                .into(),
+            );
+            blocks.push(Block::Card {
+                tone: Tone::Neutral,
+                title: tr!(
+                    lang,
+                    format!("把这 {} 项（{}）移到废纸篓？", chosen.len(), gb(total)),
+                    format!("Move these {} ({}) to the Trash?", chosen.len(), gb(total))
+                ),
+                body,
+                buttons: vec![
+                    Button::new(
+                        tr!(lang, "移到废纸篓", "Move to Trash"),
+                        Command::TrashSelected,
+                    )
+                    .primary(),
+                    Button::new(tr!(lang, "返回", "Back"), Command::ConfirmTrash(false)),
+                ],
+            });
+        }
+        Phase::Ready { at, items, .. } => {
             if items.is_empty() {
                 blocks.push(Block::Text(
                     tr!(
@@ -191,12 +245,8 @@ fn disk_section(view: &View, blocks: &mut Vec<Block>) {
                         .iter()
                         .enumerate()
                         .map(|(i, item)| {
-                            let (kind, why) = rule_text(lang, item.rule);
-                            let title = if item.name.is_empty() {
-                                kind.to_string()
-                            } else {
-                                format!("{} · {kind}", item.name)
-                            };
+                            let (_, why) = rule_text(lang, item.rule);
+                            let title = item_title(lang, item);
                             let amount = if item.partial {
                                 format!("≥ {}", gb(item.bytes))
                             } else {
@@ -233,10 +283,10 @@ fn disk_section(view: &View, blocks: &mut Vec<Block>) {
             let mut trash = Button::new(
                 tr!(
                     lang,
-                    format!("移到废纸篓（{} 项，{}）", chosen.len(), gb(total)),
-                    format!("Move {} to the Trash ({})", chosen.len(), gb(total))
+                    format!("移到废纸篓…（{} 项，{}）", chosen.len(), gb(total)),
+                    format!("Move {} to the Trash… ({})", chosen.len(), gb(total))
                 ),
-                Command::TrashSelected,
+                Command::ConfirmTrash(true),
             )
             .primary();
             trash.enabled = !chosen.is_empty();
@@ -266,6 +316,11 @@ fn disk_section(view: &View, blocks: &mut Vec<Block>) {
             )
             .to_string()];
             for (name, reason) in failed {
+                let reason = if reason == cleanup::NOW_IN_USE {
+                    tr!(lang, "扫描后已被打开", "opened since the scan")
+                } else {
+                    reason
+                };
                 body.push(tr!(
                     lang,
                     format!("未移动 {name}：{reason}"),
