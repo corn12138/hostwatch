@@ -26,7 +26,7 @@ pub struct ProcTable {
     pub listed: usize,
 }
 
-fn all_pids() -> Result<Vec<i32>, String> {
+pub(super) fn all_pids() -> Result<Vec<i32>, String> {
     // SAFETY: a null buffer asks for the number of pids only.
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     if count <= 0 {

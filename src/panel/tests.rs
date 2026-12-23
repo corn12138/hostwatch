@@ -1539,6 +1539,7 @@ fn free_up_page_scans_ticks_and_reports_the_move() {
         partial: false,
         in_use,
         selected,
+        watch: Vec::new(),
     };
     monitor.cleanup_mut().scanned(
         vec![
@@ -1570,7 +1571,7 @@ fn free_up_page_scans_ticks_and_reports_the_move() {
     assert!(has(&ready, "默认不勾选"));
     assert!(has(&ready, "正在使用，先退出该应用"));
     assert!(has(&ready, "[x] 应用日志 0.5 GB"));
-    assert!(has(&ready, "移到废纸篓（2 项，3.5 GB）"));
+    assert!(has(&ready, "移到废纸篓…（2 项，3.5 GB）"));
     assert!(has(&ready, "Hostwatch 不会替你清空"));
     let toggles: Vec<Command> = ready
         .blocks
@@ -1584,19 +1585,33 @@ fn free_up_page_scans_ticks_and_reports_the_move() {
     assert_eq!(toggles[1], Command::ToggleClean(1));
     assert_english(&monitor, "free up ready");
 
+    assert!(commands(&ready).contains(&Command::ConfirmTrash(true)));
+    assert!(!commands(&ready).contains(&Command::TrashSelected));
+    monitor.cleanup_mut().confirm(true);
+    let asking = page_for(&monitor, Route::FreeUp);
+    assert!(has(&asking, "把这 2 项（3.5 GB）移到废纸篓？"));
+    assert!(has(&asking, "com.example.browser · 应用缓存 · 3.0 GB"));
+    assert!(commands(&asking).contains(&Command::TrashSelected));
+    assert!(commands(&asking).contains(&Command::ConfirmTrash(false)));
+    assert_english(&monitor, "free up asking");
+
     let chosen = monitor.cleanup_mut().begin_trash(3);
     assert_eq!(chosen.len(), 2);
     monitor.cleanup_mut().trashed(
         Moved {
             bytes: 3_000_000_000,
             count: 1,
-            failed: vec![("logs".into(), "busy.log: in use".into())],
+            failed: vec![
+                ("logs".into(), "busy.log: in use".into()),
+                ("Code".into(), crate::cleanup::NOW_IN_USE.into()),
+            ],
         },
         4,
     );
     let done = page_for(&monitor, Route::FreeUp);
     assert!(has(&done, "已把 1 项（3.0 GB）移到废纸篓"));
     assert!(has(&done, "未移动 logs：busy.log: in use"));
+    assert!(has(&done, "未移动 Code：扫描后已被打开"));
     assert!(has(&done, "清空废纸篓后才会真正腾出空间"));
     assert_english(&monitor, "free up done");
 

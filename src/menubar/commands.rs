@@ -140,6 +140,9 @@ impl Controller {
                 .borrow_mut()
                 .cleanup_mut()
                 .toggle(index),
+            Command::ConfirmTrash(ask) => {
+                self.ivars().monitor.borrow_mut().cleanup_mut().confirm(ask)
+            }
             Command::TrashSelected => self.trash_selected(now),
             Command::RefreshAwake => self.refresh_awake(),
             Command::CheckUpdates => self.start_update(now),

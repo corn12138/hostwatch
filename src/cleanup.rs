@@ -4,10 +4,12 @@
 //! back. Hostwatch never empties the Trash.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::space;
+
+mod web;
 
 /// Smaller items are not worth a row.
 pub const MIN_BYTES: u64 = 50_000_000;
@@ -32,11 +34,21 @@ pub struct Rule {
     pub app: Option<&'static str>,
 }
 
+/// Caches inside apps' own data folders; found by `web`, not by folder alone.
+const WEB: &str = "web_caches";
+
 /// In the order they are scanned, most space usually first.
 pub const RULES: &[Rule] = &[
     Rule {
         id: "app_caches",
         folder: "Library/Caches",
+        each: true,
+        cost: Cost::Free,
+        app: None,
+    },
+    Rule {
+        id: WEB,
+        folder: web::ROOTS[0],
         each: true,
         cost: Cost::Free,
         app: None,
@@ -114,8 +126,10 @@ pub struct Item {
     pub bytes: u64,
     /// Part could not be measured in time: at least `bytes`.
     pub partial: bool,
-    /// The app using it is running; quit it first.
+    /// The app using it is running, or something has a file in it open; quit it first.
     pub in_use: bool,
+    /// An open file inside any of these means the item is in use.
+    pub watch: Vec<PathBuf>,
     pub selected: bool,
 }
 
@@ -125,31 +139,109 @@ fn app_cache_name(name: &str) -> bool {
     name.matches('.').count() >= 2 && !name.to_ascii_lowercase().starts_with("com.apple.")
 }
 
-/// Measures every rule's folder under `home`. `running` holds the bundle identifiers of running
-/// apps. Each rule gets a fair share of `budget`; sizes cut short are marked partial.
+/// What is being used right now.
+#[derive(Default)]
+pub struct Activity {
+    /// Bundle identifiers of running apps.
+    pub running: Vec<String>,
+    /// Files open under the home folder; `None` when that could not be read.
+    pub open: Option<Vec<PathBuf>>,
+}
+
+impl Activity {
+    fn runs(&self, id: &str) -> bool {
+        self.running.iter().any(|r| r.eq_ignore_ascii_case(id))
+    }
+
+    /// A cache named after a running app or one of its helpers (`com.example.app.updater`).
+    fn runs_owner(&self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        self.running.iter().any(|r| {
+            name.strip_prefix(&r.to_ascii_lowercase())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
+    }
+
+    fn opens(&self, folder: &Path) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.iter().any(|p| p.starts_with(folder)))
+    }
+
+    /// Whether `item` must stay where it is.
+    pub fn uses(&self, item: &Item) -> bool {
+        rule(item.rule).and_then(|r| r.app).is_some_and(|app| self.runs(app))
+            || (item.rule == "app_caches" && self.runs_owner(&item.name))
+            // These folders carry no app identity, so open files are the only sign of use.
+            || (item.rule == WEB && self.open.is_none())
+            || item.watch.iter().any(|folder| self.opens(folder))
+    }
+}
+
+/// One item per app whose caches add up to something, all of its cache folders together.
+fn scan_web(home: &Path, share: Duration, cancel: &AtomicBool, progress: &AtomicU64) -> Vec<Item> {
+    let deadline = Instant::now() + share;
+    let stop = || cancel.load(Ordering::Relaxed) || Instant::now() >= deadline;
+    let apps = web::find(home, &stop);
+    let mut left = apps.values().map(Vec::len).sum::<usize>() as u32;
+    let mut items = Vec::new();
+    for (owner, folders) in apps {
+        let mut item = Item {
+            rule: WEB,
+            name: web::title(&owner),
+            paths: Vec::new(),
+            bytes: 0,
+            partial: false,
+            in_use: false,
+            selected: false,
+            watch: web::folders(home, &owner),
+        };
+        for folder in folders {
+            let share = deadline.saturating_duration_since(Instant::now()) / left.max(1);
+            left = left.saturating_sub(1);
+            match space::scan(&folder, &[], share, cancel, progress) {
+                Ok(report) => {
+                    item.bytes += report.total;
+                    item.partial |=
+                        report.stopped.is_some() || report.entries.iter().any(|e| e.partial);
+                    item.paths.push(folder);
+                }
+                Err(_) => item.partial = true,
+            }
+        }
+        if item.bytes >= MIN_BYTES {
+            items.push(item);
+        }
+    }
+    items
+}
+
+/// Measures every rule's folder under `home`. Each rule gets a fair share of `budget`; sizes cut short are marked partial.
 pub fn scan(
     home: &Path,
-    running: &[String],
+    activity: &Activity,
     budget: Duration,
     cancel: &AtomicBool,
     progress: &AtomicU64,
 ) -> Vec<Item> {
     let deadline = Instant::now() + budget;
-    let runs = |id: &str| running.iter().any(|r| r.eq_ignore_ascii_case(id));
     let mut items = Vec::new();
     for (index, rule) in RULES.iter().enumerate() {
         let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        if left.is_zero() || cancel.load(Ordering::Relaxed) {
             break;
         }
         // A fair share of what is left, so one huge folder cannot starve the rules after it;
         // a rule that finishes early leaves its unused time to the next ones.
         let share = left / (RULES.len() - index) as u32;
+        if rule.id == WEB {
+            items.extend(scan_web(home, share, cancel, progress));
+            continue;
+        }
         let root = home.join(rule.folder);
-        let Ok(report) = space::scan(&root, &[], share, cancel, progress) else {
+        let Ok(mut report) = space::scan(&root, &[], share, cancel, progress) else {
             continue;
         };
-        let app_running = rule.app.is_some_and(runs);
         if rule.each {
             for entry in report.entries {
                 if entry.bytes < MIN_BYTES || entry.kind != space::Kind::Folder {
@@ -159,28 +251,40 @@ pub fn scan(
                 if !named {
                     continue;
                 }
-                let in_use = app_running || runs(&entry.name);
                 items.push(Item {
                     rule: rule.id,
-                    selected: rule.cost == Cost::Free && !in_use,
                     name: entry.name,
+                    watch: vec![entry.path.clone()],
                     paths: vec![entry.path],
                     bytes: entry.bytes,
                     partial: entry.partial,
-                    in_use,
+                    in_use: false,
+                    selected: false,
                 });
             }
-        } else if report.total >= MIN_BYTES {
+            continue;
+        }
+        if rule.id == "logs" {
+            // An app keeps writing to an open log after it moves, so only the others are offered.
+            report.entries.retain(|e| !activity.opens(&e.path));
+            report.total = report.entries.iter().map(|e| e.bytes).sum();
+        }
+        if report.total >= MIN_BYTES {
             items.push(Item {
                 rule: rule.id,
                 name: String::new(),
                 paths: report.entries.iter().map(|e| e.path.clone()).collect(),
                 bytes: report.total,
                 partial: report.stopped.is_some() || report.entries.iter().any(|e| e.partial),
-                in_use: app_running,
-                selected: rule.cost == Cost::Free && !app_running,
+                in_use: false,
+                selected: false,
+                watch: report.entries.into_iter().map(|e| e.path).collect(),
             });
         }
+    }
+    for item in &mut items {
+        item.in_use = activity.uses(item);
+        item.selected = !item.in_use && rule(item.rule).is_some_and(|rule| rule.cost == Cost::Free);
     }
     items.sort_by_key(|i| std::cmp::Reverse(i.bytes));
     items
@@ -188,11 +292,17 @@ pub fn scan(
 
 /// Only paths inside a rule's folder may be moved, never the folder itself or anything else.
 pub fn allowed(home: &Path, path: &Path) -> bool {
-    RULES.iter().any(|rule| {
-        let root = home.join(rule.folder);
-        path.starts_with(&root) && path != root && !path.components().any(|c| c.as_os_str() == "..")
-    })
+    web::allowed(home, path)
+        || RULES.iter().filter(|rule| rule.id != WEB).any(|rule| {
+            let root = home.join(rule.folder);
+            path.starts_with(&root)
+                && path != root
+                && !path.components().any(|c| c.as_os_str() == "..")
+        })
 }
+
+/// The reason given for an item that came into use after the scan.
+pub const NOW_IN_USE: &str = "in use since the scan";
 
 /// What moving the ticked items to the Trash did.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -215,10 +325,11 @@ pub fn label(item: &Item) -> String {
 }
 
 /// Moves the paths of `items` to the Trash with `trash`, never touching a path outside the
-/// known folders (`allowed`). `trash` is swappable so this can be tested without the real Trash.
+/// known folders (`allowed`) nor an item that came into use after the scan. `trash` is swappable so this can be tested without the real Trash.
 pub fn move_to_trash(
     home: &Path,
     items: &[Item],
+    activity: &Activity,
     trash: impl Fn(&Path) -> Result<(), String>,
 ) -> Moved {
     let mut moved = Moved::default();
@@ -226,6 +337,10 @@ pub fn move_to_trash(
     // only when every path moved: sizes are known per item, not per path, so an item that moved
     // in part adds nothing to the total rather than an amount that may be too high.
     for item in items {
+        if activity.uses(item) {
+            moved.failed.push((label(item), NOW_IN_USE.into()));
+            continue;
+        }
         let mut problems = Vec::new();
         for path in &item.paths {
             if !allowed(home, path) {
@@ -257,6 +372,8 @@ pub enum Phase {
     Ready {
         at: u64,
         items: Vec<Item>,
+        /// The person asked to move the ticked items and has not confirmed yet.
+        confirming: bool,
     },
     Trashing {
         since: u64,
@@ -310,12 +427,29 @@ impl Cleanup {
 
     pub fn scanned(&mut self, items: Vec<Item>, now: u64) {
         if matches!(self.phase, Phase::Scanning { .. }) {
-            self.phase = Phase::Ready { at: now, items };
+            self.phase = Phase::Ready {
+                at: now,
+                items,
+                confirming: false,
+            };
+        }
+    }
+
+    /// Asks before moving, or takes the question back.
+    pub fn confirm(&mut self, ask: bool) {
+        let any = !self.selected().is_empty();
+        if let Phase::Ready { confirming, .. } = &mut self.phase {
+            *confirming = ask && any;
         }
     }
 
     pub fn toggle(&mut self, index: usize) {
-        if let Phase::Ready { items, .. } = &mut self.phase {
+        if let Phase::Ready {
+            items,
+            confirming: false,
+            ..
+        } = &mut self.phase
+        {
             if let Some(item) = items.get_mut(index).filter(|i| !i.in_use) {
                 item.selected = !item.selected;
             }
@@ -329,7 +463,17 @@ impl Cleanup {
         }
     }
 
+    /// The confirmed items; empty unless the person was asked first.
     pub fn begin_trash(&mut self, now: u64) -> Vec<Item> {
+        if !matches!(
+            self.phase,
+            Phase::Ready {
+                confirming: true,
+                ..
+            }
+        ) {
+            return Vec::new();
+        }
         let chosen = self.selected();
         if !chosen.is_empty() {
             self.phase = Phase::Trashing { since: now };
@@ -363,10 +507,13 @@ mod tests {
     }
 
     fn run(home: &Path, running: &[&str]) -> Vec<Item> {
-        let running: Vec<String> = running.iter().map(|s| s.to_string()).collect();
+        let activity = Activity {
+            running: running.iter().map(|s| s.to_string()).collect(),
+            open: Some(Vec::new()),
+        };
         scan(
             home,
-            &running,
+            &activity,
             BUDGET,
             &AtomicBool::new(false),
             &AtomicU64::new(0),
@@ -422,6 +569,164 @@ mod tests {
         assert!(logs.bytes >= 72_000_000);
     }
 
+    fn small(path: &Path) {
+        file(path, 10);
+    }
+
+    #[test]
+    fn finds_caches_inside_app_folders_and_leaves_everything_else() {
+        let dir = Dir::new("cleanup-web");
+        let home = &dir.0;
+        let support = home.join("Library/Application Support");
+        let caches = home.join("Library/Caches");
+        file(&support.join("Editor/Cache/Cache_Data/f_1"), 40_000_000);
+        file(
+            &support.join("Editor/Partitions/web/Code Cache/js/a"),
+            30_000_000,
+        );
+        file(
+            &support.join(format!("Editor/CachedData/{}/a", "a1".repeat(20))),
+            1_000_000,
+        );
+        file(
+            &support.join("Editor/CachedExtensionVSIXs/x.vsix"),
+            1_000_000,
+        );
+        small(&support.join("Editor/User/settings.json"));
+        file(
+            &caches.join("Vendor/Browser/Default/Cache/Cache_Data/f"),
+            60_000_000,
+        );
+        file(
+            &support.join("Vendor/Browser/Profile 1/GPUCache/data_0"),
+            1_000_000,
+        );
+        // Never offered: sites' offline data, sign-ins, a cache only by name, Apple's own.
+        file(
+            &support.join("Vendor/Browser/Default/Service Worker/CacheStorage/a"),
+            60_000_000,
+        );
+        small(&support.join("Vendor/Browser/Default/Cookies"));
+        file(&support.join("Notes/Cache/my only copy.txt"), 60_000_000);
+        file(&support.join("Notes/CachedData/draft/a"), 60_000_000);
+        file(
+            &support.join("com.apple.thing/Cache/Cache_Data/f"),
+            60_000_000,
+        );
+        std::os::unix::fs::symlink(support.join("Editor/Cache"), support.join("Cache")).unwrap();
+
+        let items = run(home, &[]);
+        let names: Vec<(&str, &str, usize, bool)> = items
+            .iter()
+            .map(|i| (i.rule, i.name.as_str(), i.paths.len(), i.selected))
+            .collect();
+        assert_eq!(names, [(WEB, "Editor", 4, true), (WEB, "Browser", 2, true)]);
+        for path in items.iter().flat_map(|i| &i.paths) {
+            assert!(allowed(home, path), "{path:?}");
+        }
+        for path in [
+            "Vendor/Browser/Default/Service Worker/CacheStorage",
+            "Vendor/Browser/Default/Cookies",
+            "Vendor/Browser",
+            "Notes/Cache",
+            "Notes/CachedData",
+            "Cache",
+            "Editor",
+            "Editor/../Editor/Cache",
+        ] {
+            assert!(!allowed(home, &support.join(path)), "{path}");
+        }
+
+        // Moving one of an app's folders does not get the next one refused.
+        let gone = std::cell::Cell::new(0);
+        let moved = move_to_trash(
+            home,
+            &items[..1],
+            &Activity {
+                running: Vec::new(),
+                open: Some(Vec::new()),
+            },
+            |path| {
+                gone.set(gone.get() + 1);
+                fs::rename(path, home.join(format!("trash-{}", gone.get())))
+                    .map_err(|e| e.to_string())
+            },
+        );
+        assert_eq!((moved.count, gone.get(), moved.failed.len()), (1, 4, 0));
+        file(&support.join("Editor/Cache/Cache_Data/f_1"), 70_000_000);
+
+        // A link swapped in for a parent folder after the scan leads somewhere else.
+        std::os::unix::fs::symlink(support.join("Editor"), support.join("Linked")).unwrap();
+        assert!(!allowed(home, &support.join("Linked/Cache")));
+
+        let scan_with = |open: Option<Vec<PathBuf>>| {
+            let activity = Activity {
+                running: Vec::new(),
+                open,
+            };
+            let (stop, count) = (AtomicBool::new(false), AtomicU64::new(0));
+            scan(home, &activity, BUDGET, &stop, &count)
+        };
+        let busy = scan_with(Some(vec![support.join("Editor/Local Storage/LOCK")]));
+        assert!(busy[0].in_use && !busy[0].selected, "its app is open");
+        assert!(!busy[1].in_use);
+        assert!(
+            scan_with(None).iter().all(|i| i.in_use),
+            "unknown counts as in use"
+        );
+    }
+
+    #[test]
+    fn open_logs_and_running_helpers_stay() {
+        let dir = Dir::new("cleanup-open");
+        let home = &dir.0;
+        file(&home.join("Library/Logs/Old/a.log"), 60_000_000);
+        file(&home.join("Library/Logs/Live/a.log"), 60_000_000);
+        file(
+            &home.join("Library/Caches/com.example.app.ShipIt/a"),
+            55_000_000,
+        );
+        file(&home.join("Library/Caches/com.example.apple/a"), 52_000_000);
+        let activity = Activity {
+            running: vec!["com.example.app".into()],
+            open: Some(vec![home.join("Library/Logs/Live/a.log")]),
+        };
+        let (stop, count) = (AtomicBool::new(false), AtomicU64::new(0));
+        let items = scan(home, &activity, BUDGET, &stop, &count);
+        assert_eq!(items[0].paths, [home.join("Library/Logs/Old")]);
+        let in_use: Vec<(&str, bool)> = items.iter().map(|i| (i.name.as_str(), i.in_use)).collect();
+        assert_eq!(
+            in_use,
+            [
+                ("", false),
+                ("com.example.app.ShipIt", true),
+                ("com.example.apple", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_that_came_into_use_after_the_scan_is_not_moved() {
+        let dir = Dir::new("cleanup-late");
+        let home = &dir.0;
+        file(&home.join("Library/Caches/com.example.one/a"), 60_000_000);
+        file(&home.join("Library/Caches/com.example.two/a"), 55_000_000);
+        let items = run(home, &[]);
+        let later = Activity {
+            running: vec!["com.example.one".into()],
+            open: None,
+        };
+        let moved = move_to_trash(home, &items, &later, |path| {
+            assert!(path.ends_with("com.example.two"));
+            Ok(())
+        });
+        assert_eq!(moved.count, 1);
+        assert_eq!(
+            moved.failed,
+            [("com.example.one".to_string(), NOW_IN_USE.to_string())]
+        );
+    }
+
     #[test]
     fn only_paths_inside_known_folders_may_move() {
         let home = Path::new("/Users/me");
@@ -447,6 +752,7 @@ mod tests {
             partial: false,
             in_use: false,
             selected: true,
+            watch: Vec::new(),
         };
         let items = [
             item("good", &["Library/Caches/com.a.good"], 100),
@@ -455,7 +761,7 @@ mod tests {
             item("after", &["Library/Caches/com.c.after"], 400),
         ];
         let tried = std::cell::RefCell::new(Vec::new());
-        let moved = move_to_trash(home, &items, |path| {
+        let moved = move_to_trash(home, &items, &Activity::default(), |path| {
             tried.borrow_mut().push(path.to_path_buf());
             if path.ends_with("busy") {
                 Err("in use".into())
@@ -494,6 +800,7 @@ mod tests {
             partial: false,
             in_use,
             selected,
+            watch: Vec::new(),
         };
         cleanup.scanned(
             vec![item("a.b.c", true, false), item("d.e.f", false, true)],
@@ -506,11 +813,19 @@ mod tests {
             "an item in use cannot be ticked"
         );
         cleanup.toggle(0);
+        cleanup.confirm(true);
         assert!(
             cleanup.begin_trash(3).is_empty(),
             "nothing ticked, nothing moves"
         );
         cleanup.toggle(0);
+        assert!(cleanup.begin_trash(3).is_empty(), "never without asking");
+        cleanup.confirm(true);
+        cleanup.toggle(0);
+        assert_eq!(cleanup.selected().len(), 1, "fixed while asking");
+        cleanup.confirm(false);
+        assert!(cleanup.begin_trash(3).is_empty(), "taken back");
+        cleanup.confirm(true);
         assert_eq!(cleanup.begin_trash(3).len(), 1);
         assert!(!cleanup.begin_scan(4), "not while moving");
         cleanup.trashed(
@@ -533,9 +848,19 @@ mod tests {
 fn real_cleanup() {
     let home = PathBuf::from(std::env::var("HOME").unwrap());
     let started = Instant::now();
+    let reading = Instant::now();
+    let activity = Activity {
+        running: Vec::new(),
+        open: crate::platform::open_files(&home).ok(),
+    };
+    println!(
+        "{} open files read in {:?}",
+        activity.open.as_ref().map_or(0, Vec::len),
+        reading.elapsed()
+    );
     let items = scan(
         &home,
-        &[],
+        &activity,
         BUDGET,
         &AtomicBool::new(false),
         &AtomicU64::new(0),
@@ -549,14 +874,19 @@ fn real_cleanup() {
         all as f64 / 1e9,
         ticked as f64 / 1e9
     );
-    for item in items.iter().take(15) {
+    for item in items.iter().take(30) {
         println!(
             "{:>6.2} GB {} {:<16} {}{}",
             item.bytes as f64 / 1e9,
             if item.selected { "[x]" } else { "[ ]" },
             item.rule,
             item.name,
-            if item.partial { " (≥)" } else { "" }
+            match (item.partial, item.in_use) {
+                (true, true) => " (≥, in use)",
+                (true, false) => " (≥)",
+                (false, true) => " (in use)",
+                (false, false) => "",
+            }
         );
     }
 }

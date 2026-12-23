@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::*;
-use crate::cleanup::{self, Item, Moved};
+use crate::cleanup::{self, Activity, Item, Moved};
 
 pub(super) enum CleanupJob {
     Scan {
@@ -16,7 +16,21 @@ pub(super) enum CleanupJob {
     Trash(Job<Moved>),
 }
 
+fn activity(home: &std::path::Path, running: Vec<String>) -> Activity {
+    Activity {
+        running,
+        open: platform::open_files(home).ok(),
+    }
+}
+
 impl Controller {
+    fn running_ids(&self) -> Vec<String> {
+        self.running_apps()
+            .into_iter()
+            .filter_map(|a| a.bundle_id)
+            .collect()
+    }
+
     pub(super) fn start_cleanup_scan(&self, now: u64) {
         if self.ivars().cleanup.borrow().is_some() {
             return;
@@ -28,17 +42,13 @@ impl Controller {
             }
             monitor.cleanup().home().to_path_buf()
         };
-        // A running app's cache is marked in use instead of being offered.
-        let running: Vec<String> = self
-            .running_apps()
-            .into_iter()
-            .filter_map(|a| a.bundle_id)
-            .collect();
+        let running = self.running_ids();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU64::new(0));
         let (stop, count) = (Arc::clone(&cancel), Arc::clone(&progress));
         let job = Job::spawn("hostwatch-cleanup", move || {
-            cleanup::scan(&home, &running, cleanup::BUDGET, &stop, &count)
+            let activity = activity(&home, running);
+            cleanup::scan(&home, &activity, cleanup::BUDGET, &stop, &count)
         });
         match job {
             Ok(job) => {
@@ -76,8 +86,11 @@ impl Controller {
         if chosen.is_empty() {
             return;
         }
+        let running = self.running_ids();
         let job = Job::spawn("hostwatch-trash", move || {
-            cleanup::move_to_trash(&home, &chosen, platform::trash)
+            // Read again: an app may have opened since the scan.
+            let activity = activity(&home, running);
+            cleanup::move_to_trash(&home, &chosen, &activity, platform::trash)
         });
         match job {
             Ok(job) => {

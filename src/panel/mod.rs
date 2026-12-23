@@ -150,7 +150,9 @@ pub enum Command {
     ScanCleanup,
     CancelCleanup,
     ToggleClean(usize),
-    /// Move the ticked cleanup items to the Trash.
+    /// Ask before moving the ticked cleanup items (true), or go back to the list (false).
+    ConfirmTrash(bool),
+    /// Move them to the Trash; does nothing unless the person was asked.
     TrashSelected,
     CheckUpdates,
     SetAutoUpdate(bool),
